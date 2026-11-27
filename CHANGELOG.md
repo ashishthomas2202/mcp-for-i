@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.1
 
 - `ibmi.qsys.sourcefiles.list` lists every source file of a library, with its description. It told a source file by its name (one that ends in `SRC`), so a library's other source files (`QRPGLEBKP`, `QSQLPROCS`, `SOURCE` and the like) were left out. The system catalogue is asked which files are source files; the earlier way remains for when it cannot be asked.
 
