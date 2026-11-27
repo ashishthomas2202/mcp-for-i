@@ -1540,6 +1540,29 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
     }
     case "ibmi.qsys.sourcefiles.list": {
       const conn = await ctx.ensureActive(args?.connectionName);
+      // The catalogue says which files are source files, whatever they are
+      // called. Telling them by name (below) leaves out every source file whose
+      // name does not end in SRC, and has no descriptions.
+      const sourceLibrary = String(args.library || "").trim().toUpperCase();
+      if (/^[A-Z0-9_#$@][A-Z0-9_#$@.]{0,9}$/.test(sourceLibrary)) {
+        try {
+          const rows = await conn.runSQL(
+            `select SYSTEM_TABLE_NAME as NAME, coalesce(varchar(TABLE_TEXT, 50), '') as TEXT from QSYS2.SYSTABLES where SYSTEM_TABLE_SCHEMA=${Tools.sqlString(sourceLibrary)} and FILE_TYPE='S' order by SYSTEM_TABLE_NAME`
+          );
+          if (Array.isArray(rows) && rows.length > 0) {
+            return json(rows.map((row: any) => ({
+              library: sourceLibrary,
+              name: String(row?.NAME || "").trim(),
+              type: "*FILE",
+              // A description nobody wrote comes back as empty bytes.
+              text: String(row?.TEXT || "").replace(/[\u0000-\u001f\u007f]/g, "").trim(),
+              attribute: "PF-SRC"
+            })).filter((file: any) => file.name));
+          }
+        } catch {
+          // The catalogue could not be asked: the objects are listed instead.
+        }
+      }
       let files: any[];
       try {
         files = await conn.content.getObjectList(args.library, ["*FILE"]);

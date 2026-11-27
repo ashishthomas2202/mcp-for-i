@@ -341,6 +341,34 @@ test("phase 7 operations schemas validate required arguments", () => {
   assert.equal(validMsgqReply.length, 0);
 });
 
+test("ibmi.qsys.sourcefiles.list lists every source file the catalogue has, whatever its name", async () => {
+  const asked = [];
+  const conn = {
+    content: {
+      async getObjectList() {
+        throw new Error("the object list should not be needed when the catalogue answers");
+      }
+    },
+    async runSQL(sql) {
+      asked.push(sql);
+      return [
+        { NAME: "QRPGLEBKP", TEXT: "\u0000".repeat(50) },
+        { NAME: "QRPGLESRC", TEXT: "" },
+        { NAME: "QSQLPROCS", TEXT: "SQL Procedure Source" },
+        { NAME: "SOURCE", TEXT: "" }
+      ];
+    }
+  };
+  const ctx = { activeName: "TEST", async ensureActive() { return conn; } };
+
+  const rows = getJson(await handleTool(ctx, "ibmi.qsys.sourcefiles.list", { library: "richard" }));
+  assert.deepEqual(rows.map(row => row.name), ["QRPGLEBKP", "QRPGLESRC", "QSQLPROCS", "SOURCE"]);
+  assert.equal(rows[0].text, "");
+  assert.equal(rows[2].text, "SQL Procedure Source");
+  assert.equal(rows[0].attribute, "PF-SRC");
+  assert.match(asked[0], /SYSTEM_TABLE_SCHEMA='RICHARD' and FILE_TYPE='S'/);
+});
+
 test("ibmi.qsys.sourcefiles.list falls back when *FILE object query is rejected", async () => {
   const calls = [];
   const conn = {
