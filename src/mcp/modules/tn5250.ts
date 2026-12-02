@@ -10,12 +10,16 @@ import { AID_WITHOUT_DATA } from "../../ibmi/tn5250/datastream.js";
 import { LiveInput, LiveServer, startLiveServer } from "./tn5250Live.js";
 
 /**
- * ibmi.tn5250.*: a real TN5250 (5250 telnet) session per saved connection.
+ * ibmi.tn5250.*: real TN5250 (5250 telnet) sessions on a saved connection: one, or several told apart by name.
  * The host comes from the saved connection; nothing on the screen is ever
  * sent to the IBM i until sendKeys presses an AID key (Enter, F-keys, ...).
  */
 
 type Session = {
+  /** What the session is kept and addressed by: the connection's name, or "CONNECTION#name" for one more on it. */
+  key: string;
+  /** The name of a session beyond the connection's first; the first has none. */
+  name?: string;
   connectionName: string;
   host: string;
   port: number;
@@ -82,6 +86,10 @@ const LOCAL_KEYS = new Set(Object.values(LOCAL_KEY_ALIASES));
 /** How long Attn / SysReq wait for any answer before the keyboard is unlocked again. */
 const HOST_KEY_ANSWER_MS = 2000;
 const CONNECTION_NAME = { type: "string", description: "Saved IBM i connection name (defaults to the active connection)." };
+const SESSION_NAME = {
+  type: "string",
+  description: "Which 5250 session on the connection, when it has more than one. Leave out for the connection's first session. On ibmi.tn5250.connect, pass a name (letters, digits, - or _, up to 16) to open or reuse that session, or \"new\" to open one more; the result's `session` is the name to pass to the other tools."
+};
 const TIMEOUT_MS = { type: "number", description: "How long to wait for the host, in milliseconds." };
 const FIELD_ID = {
   type: "string",
@@ -98,7 +106,7 @@ const tools: ToolModule["tools"] = [
     inputSchema: {
       type: "object",
       properties: {
-        connectionName: CONNECTION_NAME,
+        connectionName: CONNECTION_NAME, session: SESSION_NAME,
         port: { type: "number", description: "Override the telnet port (1-65535)." },
         tls: { type: "boolean", description: "Override TLS (default: tn5250Tls setting, else true for port 992)." },
         signOn: { type: "boolean", default: false, description: "Sign on with the stored credentials." },
@@ -120,7 +128,7 @@ const tools: ToolModule["tools"] = [
     description:
       "Read the current 5250 screen: text rows, cursor, keyboard state and the input fields (id, position, length, label, protected/hidden flags, value). " +
       "Hidden (non-display, password-style) field contents are never returned.",
-    inputSchema: { type: "object", properties: { connectionName: CONNECTION_NAME }, additionalProperties: false },
+    inputSchema: { type: "object", properties: { connectionName: CONNECTION_NAME, session: SESSION_NAME }, additionalProperties: false },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
   },
   {
@@ -131,7 +139,7 @@ const tools: ToolModule["tools"] = [
     inputSchema: {
       type: "object",
       properties: {
-        connectionName: CONNECTION_NAME,
+        connectionName: CONNECTION_NAME, session: SESSION_NAME,
         fieldId: FIELD_ID,
         row: { type: "number", description: "1-based row of any position in the field." },
         col: { type: "number", description: "1-based column of any position in the field." },
@@ -153,7 +161,7 @@ const tools: ToolModule["tools"] = [
     inputSchema: {
       type: "object",
       properties: {
-        connectionName: CONNECTION_NAME,
+        connectionName: CONNECTION_NAME, session: SESSION_NAME,
         text: { type: "string", description: "Text typed at the cursor before the keys." },
         keys: { type: "string", description: "Keys to press, for example \"Enter\", \"F3\" or \"Tab Tab Enter\"." },
         cursorRow: { type: "number", description: "Move the cursor here (1-based) before typing." },
@@ -174,7 +182,7 @@ const tools: ToolModule["tools"] = [
     inputSchema: {
       type: "object",
       properties: {
-        connectionName: CONNECTION_NAME,
+        connectionName: CONNECTION_NAME, session: SESSION_NAME,
         row: { type: "number", description: "1-based row." },
         col: { type: "number", description: "1-based column." },
         doubleClick: { type: "boolean", default: false, description: "Move the cursor and press Enter." },
@@ -194,7 +202,7 @@ const tools: ToolModule["tools"] = [
     inputSchema: {
       type: "object",
       properties: {
-        connectionName: CONNECTION_NAME,
+        connectionName: CONNECTION_NAME, session: SESSION_NAME,
         text: { type: "string", description: "Case-insensitive text to look for on any row." },
         keyboardUnlocked: { type: "boolean", description: "Also require the keyboard to be unlocked (default true when text is empty)." },
         timeoutMs: TIMEOUT_MS
@@ -206,13 +214,13 @@ const tools: ToolModule["tools"] = [
   {
     name: "ibmi.tn5250.snapshot",
     description: "Capture the screen as plain text plus the structured screen (hidden fields are blanked).",
-    inputSchema: { type: "object", properties: { connectionName: CONNECTION_NAME }, additionalProperties: false },
+    inputSchema: { type: "object", properties: { connectionName: CONNECTION_NAME, session: SESSION_NAME }, additionalProperties: false },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
   },
   {
     name: "ibmi.tn5250.disconnect",
     description: "Close the TN5250 session (the IBM i ends or disconnects the interactive job as configured for the device).",
-    inputSchema: { type: "object", properties: { connectionName: CONNECTION_NAME }, additionalProperties: false },
+    inputSchema: { type: "object", properties: { connectionName: CONNECTION_NAME, session: SESSION_NAME }, additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
   }
 ];
@@ -223,7 +231,8 @@ async function handle(ctx: McpContext, name: string, args: any) {
     return await handleTool(ctx, name, args);
   } finally {
     const connectionName = args?.connectionName || ctx.activeName;
-    if (connectionName && sessions.has(connectionName)) liveEvents.emit("changed", connectionName);
+    const key = connectionName ? sessionKey(connectionName, safeSessionName(args)) : "";
+    if (key && sessions.has(key)) liveEvents.emit("changed", key);
   }
 }
 
@@ -244,26 +253,30 @@ async function handleTool(ctx: McpContext, name: string, args: any) {
     case "ibmi.tn5250.snapshot": {
       const session = requireSession(ctx, args);
       const view = sessionView(session);
-      return json({ capturedAt: new Date().toISOString(), connectionName: session.connectionName, plainText: view.text.join("\n"), screen: view });
+      return json({ capturedAt: new Date().toISOString(), connectionName: session.connectionName, ...(session.name ? { session: session.name } : {}), plainText: view.text.join("\n"), screen: view });
     }
     case "ibmi.tn5250.disconnect": {
-      const connectionName = getConnectionName(ctx, args);
-      const session = sessions.get(connectionName);
-      const existed = closeSession(connectionName);
+      const { connectionName, name, key } = sessionAddress(ctx, args);
+      const session = sessions.get(key);
+      const existed = closeSession(key);
       const endedJob = session?.signedOn && session.device ? await endDisconnectedJob(ctx, connectionName, session.device) : undefined;
-      return json({ disconnected: existed, connectionName, ...(endedJob ? { endedJob } : {}) });
+      return json({ disconnected: existed, connectionName, ...(name ? { session: name } : {}), sessionKey: key, ...(endedJob ? { endedJob } : {}) });
     }
   }
   throw new Error(`Unknown tool: ${name}`);
 }
 
 async function connect(ctx: McpContext, args: any) {
-  const connectionName = getConnectionName(ctx, args);
-  const existing = sessions.get(connectionName);
+  const asked = sessionAddress(ctx, args);
+  const connectionName = asked.connectionName;
+  // "new": one more session on the connection, under the first name that is free (the connection's own first, then 2, 3 ...).
+  const name = asked.name === "new" ? nextSessionName(connectionName) : asked.name;
+  const key = sessionKey(connectionName, name);
+  const existing = sessions.get(key);
   if (existing && !existing.client.closed) {
     return json({ reused: true, ...sessionView(existing) });
   }
-  if (existing) sessions.delete(connectionName);
+  if (existing) sessions.delete(key);
 
   const stored = await ctx.store.getConnection(connectionName);
   if (!stored) throw new Error(`Unknown connection: ${connectionName}`);
@@ -274,7 +287,8 @@ async function connect(ctx: McpContext, args: any) {
   const portSetting = args.port ?? settings.tn5250Port;
   const port = portSetting !== undefined ? requirePort(portSetting) : tlsSetting ? 992 : 23;
   const useTls = tlsSetting ?? port === 992;
-  const deviceName = optionalDeviceName(args.deviceName ?? settings.tn5250DeviceName);
+  // A device name saved for the connection is its first session's: two sessions cannot sign on to one device.
+  const deviceName = optionalDeviceName(args.deviceName ?? (name ? undefined : settings.tn5250DeviceName));
   const terminalType: TerminalType = args.screenSize === "27x132" ? "IBM-3477-FC" : "IBM-3179-2";
   const timeoutMs = clampNumber(args.timeoutMs, 20000, 1000, 120000);
   const ccsid = requireCcsid(args.ccsid ?? settings.tn5250Ccsid ?? 37);
@@ -301,10 +315,10 @@ async function connect(ctx: McpContext, args: any) {
   });
   await client.connect();
   const attnWaitMs = settings.tn5250AttnWaitMs !== undefined ? clampNumber(settings.tn5250AttnWaitMs, HOST_KEY_ANSWER_MS, 250, 15000) : HOST_KEY_ANSWER_MS;
-  const session: Session = { connectionName, host: stored.host, port, tls: useTls, client, createdAt: new Date().toISOString(), attnWaitMs };
-  sessions.set(connectionName, session);
-  client.on("update", () => liveEvents.emit("changed", connectionName));
-  client.on("close", () => liveEvents.emit("changed", connectionName));
+  const session: Session = { key, ...(name ? { name } : {}), connectionName, host: stored.host, port, tls: useTls, client, createdAt: new Date().toISOString(), attnWaitMs };
+  sessions.set(key, session);
+  client.on("update", () => liveEvents.emit("changed", key));
+  client.on("close", () => liveEvents.emit("changed", key));
   if (settings.tn5250LiveView !== false) await ensureLiveServer(settings.tn5250LiveViewPort);
 
   try {
@@ -329,7 +343,7 @@ async function connect(ctx: McpContext, args: any) {
     }
     return json({ ...sessionView(session), settled, ...(signOn ? { signOn } : {}) });
   } catch (err) {
-    closeSession(connectionName);
+    closeSession(key);
     throw err;
   }
 }
@@ -496,6 +510,8 @@ async function ensureLiveServer(port?: unknown) {
 const liveProvider = {
   events: liveEvents,
   list: () => [...sessions.values()].map(session => ({
+    key: session.key,
+    ...(session.name ? { session: session.name } : {}),
     connectionName: session.connectionName,
     host: session.host,
     connected: !session.client.closed,
@@ -519,7 +535,7 @@ const liveProvider = {
         return await runClick(liveCtx, session, { ...input.click, timeoutMs: 30000 }, "person");
       }
       return await runInput(liveCtx, session, {
-        connectionName,
+        connectionName: session.connectionName,
         text: input.text,
         keys: input.keys,
         cursorRow: input.cursorRow,
@@ -656,6 +672,8 @@ function sessionView(session: Session) {
   const { client } = session;
   return {
     connectionName: session.connectionName,
+    ...(session.name ? { session: session.name } : {}),
+    sessionKey: session.key,
     host: session.host,
     port: session.port,
     tls: session.tls,
@@ -665,23 +683,29 @@ function sessionView(session: Session) {
     lastKey: session.lastKey,
     ...(session.lastActor ? { lastActor: session.lastActor } : {}),
     ...(session.personInputAt && Date.now() - session.personInputAt < PERSON_HOLD_MS ? { personTyping: true } : {}),
-    ...(liveServer ? { liveViewUrl: liveServer.urlFor(session.connectionName) } : {}),
+    ...(liveServer ? { liveViewUrl: liveServer.urlFor(session.key) } : {}),
     ...client.screen.view(),
     ...(client.screen.warnings.length > 0 ? { warnings: client.screen.warnings.slice(-5) } : {})
   };
 }
 
 function requireSession(ctx: McpContext, args: any): Session {
-  const connectionName = getConnectionName(ctx, args);
-  const session = sessions.get(connectionName);
-  if (!session) throw new Error(`TN5250 session for ${connectionName} not found. Call ibmi.tn5250.connect first.`);
+  const { connectionName, name, key } = sessionAddress(ctx, args);
+  const session = sessions.get(key);
+  if (!session) {
+    const others = [...sessions.values()].filter(s => s.connectionName === connectionName).map(s => s.name || "(the first, no name)");
+    throw new Error(
+      `TN5250 session ${name ? `"${name}" ` : ""}for ${connectionName} not found. Call ibmi.tn5250.connect first.` +
+      (others.length > 0 ? ` Sessions open on ${connectionName}: ${others.join(", ")}; pass \`session\` to name one.` : "")
+    );
+  }
   return session;
 }
 
 function requireOpenSession(ctx: McpContext, args: any): Session {
   const session = requireSession(ctx, args);
   if (session.client.closed) {
-    throw new Error(`TN5250 session for ${session.connectionName} is closed (${session.client.closeReason}). Call ibmi.tn5250.connect again.`);
+    throw new Error(`TN5250 session for ${session.connectionName}${session.name ? ` ("${session.name}")` : ""} is closed (${session.client.closeReason}). Call ibmi.tn5250.connect again.`);
   }
   return session;
 }
@@ -722,13 +746,50 @@ async function endDisconnectedJob(ctx: McpContext, connectionName: string, devic
   return undefined;
 }
 
-function closeSession(connectionName: string) {
-  const session = sessions.get(connectionName);
+function closeSession(key: string) {
+  const session = sessions.get(key);
   if (!session) return false;
   session.client.close();
-  sessions.delete(connectionName);
-  liveEvents.emit("changed", connectionName);
+  sessions.delete(key);
+  liveEvents.emit("changed", key);
   return true;
+}
+
+const SESSION_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,15}$/;
+
+/** A connection's first session is kept by the connection's name; one more by "CONNECTION#name". */
+function sessionKey(connectionName: string, name?: string) {
+  return name ? `${connectionName}#${name}` : connectionName;
+}
+
+/** The session name in the arguments, or undefined for the connection's first session. */
+function sessionNameOf(args: any): string | undefined {
+  const raw = args?.session;
+  if (raw === undefined || raw === null || String(raw).trim() === "") return undefined;
+  const name = String(raw).trim();
+  if (!SESSION_NAME_RE.test(name)) throw new Error(`Invalid session name: ${raw}. Use up to 16 letters, digits, - or _.`);
+  return name;
+}
+
+function safeSessionName(args: any): string | undefined {
+  try {
+    return sessionNameOf(args);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Which session a tool call is about. */
+function sessionAddress(ctx: McpContext, args: any) {
+  const connectionName = getConnectionName(ctx, args);
+  const name = sessionNameOf(args);
+  return { connectionName, name, key: sessionKey(connectionName, name) };
+}
+
+/** The name one more session on a connection gets: none while its first is not open, then 2, 3 ... */
+function nextSessionName(connectionName: string): string | undefined {
+  if (!sessions.has(sessionKey(connectionName))) return undefined;
+  for (let n = 2; ; n++) if (!sessions.has(sessionKey(connectionName, String(n)))) return String(n);
 }
 
 function requireCcsid(value: unknown) {
@@ -761,7 +822,7 @@ function redactArgs(ctx: McpContext, name: string, args: any) {
   if (name !== "ibmi.tn5250.setField" && name !== "ibmi.tn5250.sendKeys") return args;
   let hidden = true;
   try {
-    const session = sessions.get(args.connectionName || ctx.activeName || "");
+    const session = sessions.get(sessionKey(args.connectionName || ctx.activeName || "", safeSessionName(args)));
     if (session) {
       const screen = session.client.screen;
       if (name === "ibmi.tn5250.setField") {
@@ -787,7 +848,8 @@ function redactArgs(ctx: McpContext, name: string, args: any) {
 
 function onDisconnect(connectionName?: string) {
   if (connectionName) {
-    closeSession(connectionName);
+    // Every session on the connection, its first and the named ones.
+    for (const session of [...sessions.values()]) if (session.connectionName === connectionName) closeSession(session.key);
     return;
   }
   for (const name of [...sessions.keys()]) closeSession(name);

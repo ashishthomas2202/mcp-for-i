@@ -344,11 +344,11 @@ export function renderLivePage() {
     var actor = view.lastActor === 'person' ? 'person' : view.lastActor === 'agent' ? 'agent' : '';
     actorEl.className = 'badge ' + actor;
     actorEl.textContent = actor === 'agent' ? 'Agent acted last' : actor === 'person' ? 'You acted last' : 'Waiting';
-    connEl.textContent = (view.connectionName || '') + '  ' + view.rows + 'x' + view.cols + (view.host ? '  ' + view.host : '');
+    connEl.textContent = (view.connectionName || '') + (view.session ? ' (' + view.session + ')' : '') + '  ' + view.rows + 'x' + view.cols + (view.host ? '  ' + view.host : '');
   }
 
   function renderSessions(list) {
-    var names = list.map(function (s) { return s.connectionName; });
+    var names = list.map(function (s) { return s.key || s.connectionName; });
     if (!current && names.length) { current = names[0]; follow(); }
     sessionEl.innerHTML = '';
     if (current && names.indexOf(current) < 0) names.unshift(current);

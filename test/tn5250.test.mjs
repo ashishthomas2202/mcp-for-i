@@ -840,3 +840,48 @@ test("underline follows the field length, not the attribute span", () => {
   for (const run of screen.renderRuns()[0]) { if (run.underline) underlined.push({ col, len: run.text.length }); col += run.text.length; }
   assert.deepEqual(underlined, [{ col: 11, len: 2 }], "underline spans only the 2-char field, not to the next attribute");
 });
+
+test("tools: several sessions on one connection, each addressed by its name", async () => {
+  const host = await startFakeHost({
+    onRecord: record => (record.data[2] === 0xf1 ? mainMenu() : undefined)
+  });
+  const { ctx } = fakeContext(host.port);
+  try {
+    const first = data(await handleTool(ctx, "ibmi.tn5250.connect", { timeoutMs: 5000 }));
+    assert.equal(first.session, undefined, "the connection's first session has no name");
+    assert.equal(first.sessionKey, "DEV");
+
+    // "new" opens one more, named 2; asking for the first again reuses it.
+    const second = data(await handleTool(ctx, "ibmi.tn5250.connect", { session: "new", timeoutMs: 5000 }));
+    assert.equal(second.session, "2");
+    assert.equal(second.sessionKey, "DEV#2");
+    assert.equal(second.reused, undefined);
+    assert.notEqual(second.liveViewUrl, first.liveViewUrl);
+    assert.equal(new URL(second.liveViewUrl).searchParams.get("s"), "DEV#2");
+    assert.equal(data(await handleTool(ctx, "ibmi.tn5250.connect", {})).reused, true);
+    assert.equal(data(await handleTool(ctx, "ibmi.tn5250.connect", { session: "2" })).reused, true);
+    const named = data(await handleTool(ctx, "ibmi.tn5250.connect", { session: "payroll", timeoutMs: 5000 }));
+    assert.equal(named.sessionKey, "DEV#payroll");
+    assert.equal(data(await handleTool(ctx, "ibmi.tn5250.connect", { session: "new", timeoutMs: 5000 })).session, "3");
+
+    // What is typed in one is not in the other.
+    await handleTool(ctx, "ibmi.tn5250.sendKeys", { session: "2", text: "ONLYHERE" });
+    assert.match(data(await handleTool(ctx, "ibmi.tn5250.readScreen", { session: "2" })).text.join("\n"), /ONLYHERE/);
+    assert.doesNotMatch(data(await handleTool(ctx, "ibmi.tn5250.readScreen", {})).text.join("\n"), /ONLYHERE/);
+    assert.equal(data(await handleTool(ctx, "ibmi.tn5250.snapshot", { session: "2" })).session, "2");
+
+    // A name that is not open says which are; a bad name is refused.
+    await assert.rejects(handleTool(ctx, "ibmi.tn5250.readScreen", { session: "9" }), /session "9" for DEV not found.*Sessions open on DEV: .*2.*payroll/s);
+    await assert.rejects(handleTool(ctx, "ibmi.tn5250.connect", { session: "no spaces" }), /Invalid session name/);
+
+    // Ending one leaves the others; its name is free again.
+    const closed = data(await handleTool(ctx, "ibmi.tn5250.disconnect", { session: "2" }));
+    assert.deepEqual([closed.disconnected, closed.session, closed.sessionKey], [true, "2", "DEV#2"]);
+    await assert.rejects(handleTool(ctx, "ibmi.tn5250.readScreen", { session: "2" }), /not found/);
+    assert.equal(data(await handleTool(ctx, "ibmi.tn5250.readScreen", {})).connected, true);
+    assert.equal(data(await handleTool(ctx, "ibmi.tn5250.connect", { session: "new", timeoutMs: 5000 })).session, "2");
+  } finally {
+    for (const session of [undefined, "2", "3", "payroll"]) await handleTool(ctx, "ibmi.tn5250.disconnect", session ? { session } : {}).catch(() => undefined);
+    await host.stop();
+  }
+});

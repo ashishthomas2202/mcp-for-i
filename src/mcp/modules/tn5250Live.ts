@@ -24,7 +24,7 @@ export type LiveInput = {
 
 export type LiveProvider = {
   events: EventEmitter;
-  list(): Array<{ connectionName: string; host: string; connected: boolean; signedOn: boolean; lastActor?: string }>;
+  list(): Array<{ key?: string; session?: string; connectionName: string; host: string; connected: boolean; signedOn: boolean; lastActor?: string }>;
   screen(connectionName: string): Record<string, any> | undefined;
   input(connectionName: string, input: LiveInput): Promise<Record<string, any>>;
 };

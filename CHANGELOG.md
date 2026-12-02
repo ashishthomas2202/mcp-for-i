@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- 5250: a connection can have more than one session. Every `ibmi.tn5250.*` tool takes an optional `session`. A connection's first session has no name, as before. `ibmi.tn5250.connect` with `session: "new"` opens one more under the first free name (`2`, `3` ...), or with a name of your own (up to 16 letters, digits, `-` or `_`); the result's `session` is the name to pass to the other tools, and `sessionKey` (`CONNECTION#name`) is what the live view's `s` parameter and `ibmi.tn5250.disconnect`'s result carry. Each session has its own live page. A device name saved for the connection (`tn5250DeviceName`) is used by its first session only. Without `session` every tool behaves as it did.
+
 ## 0.6.1
 
 - `ibmi.qsys.sourcefiles.list` lists every source file of a library, with its description. It told a source file by its name (one that ends in `SRC`), so a library's other source files (`QRPGLEBKP`, `QSQLPROCS`, `SOURCE` and the like) were left out. The system catalogue is asked which files are source files; the earlier way remains for when it cannot be asked.
