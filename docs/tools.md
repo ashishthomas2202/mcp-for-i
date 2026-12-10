@@ -154,6 +154,7 @@ The documentation catalog is also exposed through MCP resources: `ibmi-docs://ca
 ### SQL / CL Notes
 - `ibmi.sql.query` supports cursor paging (`cursor`), `pageSize`, `maxRows`, `timeoutMs`, and optional `includeMetadata`.
 - `ibmi.sql.execute` asks the user before writes under the guarded policy and supports optional `timeoutMs`.
+- `ibmi.sql.execute` cuts its text into statements at semicolons. For one statement that holds semicolons of its own (`CREATE PROCEDURE`, `CREATE FUNCTION` or `CREATE TRIGGER` with a `BEGIN ... END` body, a compound statement) pass `single: true`: the text is sent to the database whole, without its comments and its own last semicolon. The policy checks read the text the same way with or without it. `single` needs the persistent SQL job (Mapepire); under QZDFMDB2 it is ignored.
 - `ibmi.cl.run` supports `ile`, `qsh`, or `pase` execution with optional `timeoutMs`.
 - Tool responses include structured envelopes (`structuredContent`) for machine-safe agent parsing.
 

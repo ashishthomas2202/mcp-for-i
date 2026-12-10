@@ -4,7 +4,7 @@ import net from "net";
 import tls from "tls";
 import type { NodeSSH } from "node-ssh";
 import { Tools } from "./Tools.js";
-import { splitSqlStatements, isReadOnlySql } from "./sqlParse.js";
+import { splitSqlStatements, isReadOnlySql, tokenizeSql, type SqlStatement } from "./sqlParse.js";
 import { checkCertificate, certificateFingerprint } from "./knownHosts.js";
 import {
   desiredLibraryList,
@@ -107,6 +107,11 @@ export interface SqlJobHandle {
   run(sql: string, options: { parameters?: Array<string | number | null>; signal?: AbortSignal }): Promise<SqlJobStatementResult>;
   runBounded?(sql: string, options: { rowLimit: number; signal?: AbortSignal }): Promise<BoundedSqlResult>;
   /**
+   * How the database would run a statement (Visual Explain data). `run` runs
+   * the statement to get it; without, the plan is only worked out.
+   */
+  explain?(sql: string, options: { run: boolean }): Promise<SqlExplainResult>;
+  /**
    * Runs a CL command where its effect on the library list lasts (Mapepire's
    * CL request). Without it, CL runs as CALL QSYS2.QCMDEXC through run().
    */
@@ -144,6 +149,21 @@ function clFailureText(command: string, messages: SqlJobClMessage[]) {
 /** Messages from the server's own machinery that say nothing about the command. */
 export function isNoiseMessage(message: SqlJobClMessage) {
   return message.id === "MCH3401" && /\bPPTT\b/.test(message.text);
+}
+
+/** The text as one statement: its comments and its own last semicolon are left off, nothing inside is cut. */
+/** What Visual Explain says of a statement: one row per attribute of each step of the plan. */
+export interface SqlExplainResult {
+  rows: Record<string, unknown>[];
+}
+
+export function wholeStatement(sql: string): SqlStatement[] {
+  const tokens = tokenizeSql(sql);
+  while (tokens.length > 0 && tokens[tokens.length - 1].type === "punct" && tokens[tokens.length - 1].value === ";") tokens.pop();
+  if (tokens.length === 0) return [];
+  const start = tokens[0].start;
+  const end = tokens[tokens.length - 1].end;
+  return [{ text: sql.slice(start, end), start, end, tokens }];
 }
 
 const QCMDEXC_CALL = /^CALL\s+(?:(?:QSYS2|QSYS)\s*[./]\s*)?QCMDEXC\s*\(\s*'((?:[^']|'')*)'\s*(?:,\s*\d+(?:\.\d*)?\s*)?\)\s*$/i;
@@ -288,6 +308,25 @@ export class PersistentSqlJob {
     };
   }
 
+  /**
+   * How the database would run one statement: the Visual Explain rows of the
+   * persistent job. Undefined when there is no persistent job to ask.
+   */
+  async explain(sql: string, options: { run?: boolean; signal?: AbortSignal } = {}): Promise<SqlExplainResult | undefined> {
+    const handle = await this.acquire();
+    if (!handle) return undefined;
+    if (!handle.explain) throw new Error("This SQL transport cannot explain a statement");
+    try {
+      return await this.exclusive(options.signal, async () => {
+        await this.ensureLibraryList(handle);
+        return this.withCancel(handle, handle.explain!(sql, { run: options.run === true }), options.signal);
+      });
+    } catch (err) {
+      if (!handle.isAlive()) await this.discard(handle);
+      throw err;
+    }
+  }
+
   /** True when the persistent job is open and alive. */
   isOpen() {
     return Boolean(this.handle && this.handle.isAlive());
@@ -297,13 +336,13 @@ export class PersistentSqlJob {
    * Runs SQL (one or more statements, `@` lines run as CL) in the persistent
    * job. Returns undefined when the caller should use QZDFMDB2 instead.
    */
-  async runSql(statements: string, options: { signal?: AbortSignal } = {}): Promise<SqlRows | undefined> {
+  async runSql(statements: string, options: { signal?: AbortSignal; single?: boolean } = {}): Promise<SqlRows | undefined> {
     const handle = await this.acquire();
     if (!handle) return undefined;
     try {
       return await this.exclusive(options.signal, async () => {
         await this.ensureLibraryList(handle);
-        return this.runAll(handle, statements, options.signal);
+        return this.runAll(handle, statements, options.signal, options.single);
       });
     } catch (err) {
       // The job died under a read: nothing was changed, so reopen and retry once.
@@ -313,7 +352,7 @@ export class PersistentSqlJob {
         if (!next) return undefined;
         return this.exclusive(options.signal, async () => {
           await this.ensureLibraryList(next);
-          return this.runAll(next, statements, options.signal);
+          return this.runAll(next, statements, options.signal, options.single);
         });
       }
       if (!handle.isAlive()) await this.discard(handle);
@@ -526,10 +565,15 @@ export class PersistentSqlJob {
     return result;
   }
 
-  private async runAll(handle: SqlJobHandle, statements: string, signal?: AbortSignal): Promise<SqlRows> {
+  /**
+   * `single`: the text is one statement, whatever semicolons it holds (the body
+   * of a procedure, function or trigger, a compound statement), and is sent to
+   * the database whole.
+   */
+  private async runAll(handle: SqlJobHandle, statements: string, signal?: AbortSignal, single = false): Promise<SqlRows> {
     const rows: SqlRows = [];
     let updateCount: number | undefined;
-    for (const statement of splitSqlStatements(statements)) {
+    for (const statement of single ? wholeStatement(statements) : splitSqlStatements(statements)) {
       if (signal?.aborted) throw new Error("SQL statement cancelled");
       const isCl = statement.tokens.length === 1 && statement.tokens[0].type === "cl";
       const clCommand = isCl ? statement.tokens[0].value : qcmdexcLiteral(statement.text);
@@ -912,6 +956,17 @@ export function wrapMapepireJob(job: any,mode: "daemon" | "ssh", connected: () =
         pending.add(reject);
         runBoundedMapepireQuery(job, sql, options).then(resolve, reject)
           .finally(() => pending.delete(reject));
+      });
+    },
+    explain(sql, options) {
+      if (closed) return Promise.reject(new Error("SQL job closed"));
+      return new Promise((resolve, reject) => {
+        pending.add(reject);
+        // 1 runs the statement, 0 only works the plan out (Mapepire's ExplainType).
+        job.explain(sql, options.run ? 1 : 0).then((result: any) => {
+          if (result?.success === false) throw new Error(result?.error || "The statement could not be explained");
+          return { rows: Array.isArray(result?.vedata) ? result.vedata : [] };
+        }).then(resolve, reject).finally(() => pending.delete(reject));
       });
     },
     runCl(command) {

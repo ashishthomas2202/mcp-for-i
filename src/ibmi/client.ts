@@ -217,10 +217,17 @@ export class IBMiClient {
    * current library are in effect. When `signal` aborts, a statement running
    * in the persistent job is cancelled on the IBM i.
    */
-  async runSQL(statements: string, options: { signal?: AbortSignal } = {}): Promise<SqlRows> {
+  async runSQL(statements: string, options: { signal?: AbortSignal; single?: boolean } = {}): Promise<SqlRows> {
     const rows = await this.sqlJob.runSql(statements, options);
     if (rows) return rows;
     return this.runSqlQzdfmdb2(statements, options);
+  }
+
+  /** How the database would run a statement (Visual Explain rows). Needs the persistent SQL job. */
+  async explainSQL(sql: string, options: { run?: boolean; signal?: AbortSignal } = {}) {
+    const result = await this.sqlJob.explain(sql, options);
+    if (!result) throw new Error("Explaining a statement needs the persistent SQL job (Mapepire), which this connection does not use");
+    return result;
   }
 
   async querySQL(sql: string, options: { rowLimit: number; signal?: AbortSignal }): Promise<BoundedSqlResult> {
