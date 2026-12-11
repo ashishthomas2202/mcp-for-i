@@ -62,10 +62,10 @@ The answer always has:
 
 What you find in `stdout` and `stderr` depends on the environment:
 
-- `ile`: on success both are empty; the command's completion messages are not returned. On failure `ok` is false and `stderr` holds the escape and diagnostic messages, for example `CRTSRCPF failed: CPF5813: File QRPGLESRC in library MYLIB already exists. CPF7302: File QRPGLESRC not created in library MYLIB.`
+- `ile`: on success both are empty. When the connection uses its persistent SQL job, the answer also has `messages`: up to ten completion, informational and diagnostic messages the command left in the job log, each with `id`, `type` and `text` (for example `CPC2102`, "Library MYLIB created"). Under QZDFMDB2 there is no `messages` field, because the command ran in a job that has ended. On failure `ok` is false and `stderr` holds the escape and diagnostic messages, for example `CRTSRCPF failed: CPF5813: File QRPGLESRC in library MYLIB already exists. CPF7302: File QRPGLESRC not created in library MYLIB.`
 - `qsh` and `pase`: the command's own output and exit code.
 
-> **Tip** To see the completion and informational messages of an `ile` command, ask for the job log next: [ibmi.joblog.get](tool:ibmi.joblog.get) reads the connection's own job when the persistent SQL job is in use. See [Job logs](guide:job-logs).
+> **Tip** For more of the job log than `messages` gives, ask for it next: [ibmi.joblog.get](tool:ibmi.joblog.get) reads the connection's own job when the persistent SQL job is in use. See [Job logs](guide:job-logs).
 
 A command that fails does not make the tool call fail. The agent should read `ok` and `stderr`.
 
@@ -74,7 +74,7 @@ A command that fails does not make the tool call fail. The agent should read `ok
 `timeoutMs` defaults to 45000 (45 seconds) and can be set from 1000 to 300000.
 
 - `ile`: when the limit is reached the statement running the command is cancelled on the IBM i, as for SQL. If it does not stop within 5 seconds the connection's SQL job is ended and reopened on the next call. The answer has `ok: false` and a "timed out" message in `stderr`. [ibmi.sql.cancel](tool:ibmi.sql.cancel) stops a running `ile` command the same way.
-- `qsh` and `pase`: the call fails with a "timed out" error. The command is not stopped on the IBM i and may still be running.
+- `qsh` and `pase`: the answer has `ok: false`, `code: 1` and the "timed out" text in `stderr`. The command is not stopped on the IBM i and may still be running.
 
 ## Programs that wait, and jobs you submit
 
@@ -98,7 +98,7 @@ Set `watchWaitingJobs: false` on a connection to turn off the look for waiting j
 - In `ile`, the command name is held to the connection's `denyCommands` and `allowCommands`. A library qualifier is ignored when matching, and entries can be generic (`DLT*`). `denyCommands` always wins; a non-empty `allowCommands` allows only what it lists.
 - In `qsh` and `pase`, CL started with `system` or `cl` inside the text is checked against `denyCommands`. Shell text cannot be fully checked, so a non-empty `allowCommands` refuses `qsh` and `pase` entirely.
 - `cwd` is held to `allowPaths` and `denyPaths`.
-- Under the `guarded` policy with approval mode `prompt` (the default), you are asked before the command runs and can allow `cl.run` for the rest of the session. `qsh`, `pase`, and CL that starts a shell (`QSH`, `STRQSH`, a call to the PASE or QShell entry programs, even inside `SBMJOB CMD(...)`) are always asked about, each time.
+- Under the `guarded` policy with approval mode `prompt` (the default), you are asked before the command runs and can allow `cl.run` for the rest of the session. That allowance does not cover commands that destroy or stop something (the `confirmClCommands` list: `DLT*`, `CLR*`, `END*` and so on); those ask each time. `qsh`, `pase`, and CL that starts a shell (`QSH`, `STRQSH`, a call to the PASE or QShell entry programs, even inside `SBMJOB CMD(...)`) are always asked about, each time.
 - With approval mode `agent`, the agent must pass `approve: true`.
 - With approval mode `host`, your MCP client's own approval covers routine commands, and you are asked only for critical ones: shell commands, the commands in `confirmClCommands` (by default `DLT*`, `CLR*`, `RMV*`, `RNM*`, `MOV*`, `END*`, `RST*`, `PWRDWNSYS`, `RCLSTG`, `INZSYS`, user profile, authority and system value commands, and `RUNSQLSTM`; `RMVLIBLE`, `DLTOVR` and `ENDDBG` stay routine), a `QCMDEXC` or `RUNSQL` whose text cannot be read, and writes to a library outside `trustedLibraries` when that list is set. The command inside an `SBMJOB CMD(...)` is checked as if it ran directly.
 - Under `power-user` it runs without asking.

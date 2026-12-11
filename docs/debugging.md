@@ -2,9 +2,22 @@
 
 This is the plan for the job log and debugging work, what is built, and what comes next. Keep it current as the work moves.
 
+## What exists today
+
+There are no debug sessions. The server cannot step through a program, set a breakpoint or read a variable. The only debug tools are:
+
+| Tool | What it does |
+|---|---|
+| `ibmi.debug.status` | Says whether the IBM i Debug Service is listening on the debug port (IPv4 or IPv6 listener). |
+| `ibmi.debug.startService` | Starts the Debug Service. |
+| `ibmi.debug.stopService` | Stops the Debug Service. |
+| `ibmi.debug.ready` | Checks whether the system can be debugged from this computer, and what is in the way. |
+
+The job and job log tools under "Built (read-only)" below also exist. Everything under "Not built: debug sessions" is a plan: the tools named there (`ibmi.debug.start`, `.attach`, `.breakpoints`, `.continue`, `.step`, `.stack`, `.variables`, `.evaluate`, `.setVariable`, `.runUntil`, `.end`, `.sessions`) do not exist.
+
 ## The idea
 
-A developer with a failed job wants three things in order: what failed, where in whose code, and then, if reading is not enough, to stop the program there and look. The first two need no debugger and are built. The third goes through the IBM i Debug Service and is planned below.
+A developer with a failed job wants three things in order: what failed, where in whose code, and then, if reading is not enough, to stop the program there and look. The first two need no debugger and are built. The third goes through the IBM i Debug Service. It is not built; the plan is below.
 
 Everything is a tool first, so any agent can use it. The person gets a page on their own computer (`ibmi.workbench.open`) that shows what the tools return. A host application that has its own interface calls the same tools and draws the result itself.
 
@@ -28,7 +41,7 @@ Layout of the code:
 - `src/mcp/modules/debug.ts`: the readiness check.
 - `src/mcp/modules/workbench.ts`, `workbenchPage.ts`: the local server and the page. The page can call only the tools in `PAGE_TOOLS`.
 
-## Next: debug sessions
+## Not built: debug sessions (plan)
 
 The IBM i Debug Service speaks the Debug Adapter Protocol (DAP) over TLS on the debug port (8005). A session lives in this server, so the agent and the person share one session the way they share one 5250 screen.
 
@@ -44,7 +57,9 @@ It has to answer:
 
 It submits one batch job, so it runs only with the person's go-ahead, on a system and a program they name. If the trial fails, the plan below changes.
 
-### Step 2: tools
+### Step 2: tools (not built)
+
+None of these tools exist yet.
 
 | Tool | Notes |
 |---|---|
@@ -58,7 +73,7 @@ It submits one batch job, so it runs only with the person's go-ahead, on a syste
 | `ibmi.debug.end` | End the session and the job it started. |
 | `ibmi.debug.sessions` | What is open. |
 
-Rules that hold from the first version:
+Rules that will hold from the first version:
 
 - A job the session started is ended with the session, and a session whose client is gone is ended after a short wait. A job is never left stopped at a breakpoint.
 - The debug job is submitted with `INQMSGRPY(*DFT)` and watched, as test jobs are.
@@ -66,13 +81,13 @@ Rules that hold from the first version:
 - The password is read from the credential store for the session and never returned or logged; DAP tracing is refused unless the password is masked.
 - Starting a session is a guarded operation (it runs a program); reading state is not.
 
-### Step 3: the person's view
+### Step 3: the person's view (not built)
 
 The workbench page gains a Debug view next to Jobs: the source with the stopped line, breakpoints in the margin, Continue / Step / Stop, Variables, Watch, Call stack and the job's log, fed by a live stream from this server (as the live 5250 view is). The person and the agent act on the same session; when the person acts, the agent reads the state again before it carries on.
 
 A host application draws the same from the tools and the stream in its own editor.
 
-### Step 4: service entry points
+### Step 4: service entry points (not built)
 
 Stopping in a job somebody else starts (a web request, another user's session). This needs the second connection of the Debug Service (port 8008), whose messages IBM does not document. Not started until steps 1 to 3 work and it is still wanted.
 

@@ -34,6 +34,8 @@ Start from what you know. Some plain requests and what the agent calls for them:
 
 The page carries `hasMore` and `nextCursor`; pass `cursor: nextCursor` to get the next page. A page holds at most 500 members.
 
+`changedSince` takes a date and time, for example `2026-12-07T08:00:00Z`. The instant is converted to the system's own clock time before it is compared with each member's last change, so the time zone of your PC does not shift the answer.
+
 > **Tip** If you know a member's name but not its source file (for example from a program name), use `ibmi.source.resolve`. It looks across all the library's source files in one query instead of listing each file.
 
 ## Reading a member
@@ -136,8 +138,10 @@ If that fails, or source dates are off, the text is copied in with `CPYFRMSTMF .
 Every write is checked against the connection before it runs:
 
 - **Read-only mode** (the connection setting) or the **read-only** policy profile: refused.
-- **Guarded** profile (the default): writes are checked as `qsys.write`, which the default policy lists in `requireApprovalFor`. With the default `approvalMode` you are asked to approve in your MCP client, and you can allow it for the rest of the session. With `approvalMode: "agent"` the agent passes `approve: true` instead. With `"host"` your client's own approval covers routine writes.
+- **Guarded** profile (the default): writes are checked as `qsys.write`, which the default policy lists in `requireApprovalFor`. With the default `approvalMode` you are asked to approve in your MCP client, and you can allow it for the rest of the session (renames and deletes still ask every time). With `approvalMode: "agent"` the agent passes `approve: true` instead. With `"host"` your client's own approval covers routine writes.
 - **Power-user** profile: no approval step.
+
+Writing, creating, renaming and deleting members, and creating a source file, are refused in IBM system libraries (`QSYS` and every name starting with `QSYS` or `#`, `QUSRSYS`, `SYSIBM` and similar), under every profile.
 
 Library and command allow/deny lists in the policy apply in every profile. See [Safety](guide:safety) for the policy profiles and approval modes.
 
@@ -157,12 +161,13 @@ Library and command allow/deny lists in the policy apply in every profile. See [
 Some details worth knowing:
 
 - `ibmi.qsys.sourcefiles.create` takes `rcdlen` (13 to 32766, default 112). The record length includes 12 bytes of sequence number and date, so 112 gives 100 characters of source per line.
+- `ibmi.qsys.libraries.create` refuses names reserved for the system: any name starting with `Q` or `#`, and the SQL catalogue libraries such as `SYSIBM`.
 - `ibmi.qsys.members.create` defaults the source type to `*NONE`. To make a new member with text, create it first, then write it.
 - `ibmi.qsys.members.copy` copies within a file, to another file or to another library. `CPYSRCF` does not carry the source type and text, so the tool copies them with `CHGPFM` afterwards. An existing target member is only replaced when you say `replace: true`. Copying into an IBM system library is refused.
 - `changeText` takes up to 50 characters; empty text sets `*BLANK`.
 - Copy, changeText and changeType check the built command against the command policy and every library against the library policy.
 
-All of these change the system and follow the same approval rules as a write. Rename and delete are checked as `members.rename` and `members.delete`. With `approvalMode: "host"` those two are in the default `alwaysConfirm` list, so you are asked every time even though your client approves routine writes.
+All of these change the system and follow the same approval rules as a write. Rename and delete are checked as `members.rename` and `members.delete`. Those two are in the default `alwaysConfirm` list, so you are asked every time: in `prompt` mode "allow for this session" does not cover them, and with `approvalMode: "host"` they ask even though your client approves routine writes.
 
 > **Warning** `ibmi.qsys.members.delete` removes the member and its text. There is no undo. Ask the agent to copy it first if you might need it.
 

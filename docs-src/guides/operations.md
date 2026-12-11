@@ -23,7 +23,7 @@ The tools that only look (list, status, read, peek) work under every policy, inc
 
 Under the default `guarded` policy, every tool here that changes the system is the operation `qsys.write`, which is in `requireApprovalFor` by default:
 
-- `prompt` mode (the default): you are asked in your client before it runs.
+- `prompt` mode (the default): you are asked in your client before it runs. You can allow `qsys.write` for the session, except for the operations that end or remove something (ending a subsystem, receiving from a data queue with `remove: true`): those ask every time.
 - `agent` mode: the agent must pass `approve: true`.
 - `host` mode: your client approves routine operations itself; only critical ones ask you. Each section below says which are critical.
 
@@ -35,27 +35,28 @@ Under the `power-user` profile nobody is asked. On a read-only connection (`read
 
 > "Which subsystems are busy?"
 
-[ibmi.subsystems.list](tool:ibmi.subsystems.list) counts the jobs on the system (up to 5000) by subsystem:
+[ibmi.subsystems.list](tool:ibmi.subsystems.list) reads `QSYS2.SUBSYSTEM_INFO` and returns one row per subsystem:
 
 ```json
 [
-  { "subsystem": "QBATCH", "activeJobs": 4 },
-  { "subsystem": "QINTER", "activeJobs": 12 },
-  { "subsystem": "QUSRWRK", "activeJobs": 57 }
+  { "subsystem": "QBATCH", "library": "QSYS", "status": "ACTIVE", "activeJobs": 4,
+    "maximumActiveJobs": null, "monitorJob": "412001/QSYS/QBATCH", "text": "Batch Subsystem" },
+  { "subsystem": "QINTER", "library": "QSYS", "status": "ACTIVE", "activeJobs": 12,
+    "maximumActiveJobs": null, "monitorJob": "412002/QSYS/QINTER", "text": "Interactive Subsystem" }
 ]
 ```
 
-It is built from the job list, not from the subsystem descriptions: a subsystem with no jobs does not appear, and jobs with no subsystem are counted as `UNKNOWN`.
+Only active subsystems are listed. Pass `includeInactive: true` to see the ones that are not started as well. `limit` defaults to 200 (at most 5000). On a release without `SUBSYSTEM_INFO` the tool counts active jobs by subsystem instead, and each row has only `subsystem` and `activeJobs`.
 
 > "What is running in QBATCH?"
 
-[ibmi.subsystems.status](tool:ibmi.subsystems.status) lists the jobs in one subsystem, with the same fields as [ibmi.jobs.list](tool:ibmi.jobs.list):
+[ibmi.subsystems.status](tool:ibmi.subsystems.status) describes one subsystem and lists the jobs in it, with the same fields as [ibmi.jobs.list](tool:ibmi.jobs.list):
 
 ```json
 { "subsystem": "QBATCH" }
 ```
 
-It does not tell you whether the subsystem itself is started: one with no jobs and one that is not active both return zero jobs.
+The answer has `status` (such as `ACTIVE` or `INACTIVE`), `library`, `maximumActiveJobs`, `monitorJob` and `text` from `QSYS2.SUBSYSTEM_INFO`, then `activeJobs` and `jobs`. So a subsystem that is started but idle and one that is not started can be told apart. If the system cannot be asked, `status` is `ACTIVE` when jobs run in it and `null` otherwise, and the other subsystem fields are left out.
 
 ### Starting and ending
 
@@ -77,7 +78,7 @@ This runs `ENDSBS SBS(APPSBS) OPTION(*CNTRLD) DELAY(120)`. The defaults are `*CN
 
 > **Warning** Ending the subsystem that runs this connection's own server jobs ends the connection as well.
 
-**Approval.** Start and end both ask you in `prompt` mode and need `approve: true` in `agent` mode. In `host` mode, starting is routine; ending is `subsystems.end`, which is in `alwaysConfirm`, so you are asked every time.
+**Approval.** Start and end both ask you in `prompt` mode and need `approve: true` in `agent` mode. Ending is `subsystems.end`, which is in `alwaysConfirm`: in `prompt` mode it asks every time, whatever you allowed for the session, and in `host` mode too. In `host` mode starting is routine.
 
 ## Message queues
 
@@ -157,14 +158,16 @@ From the holding job you can go on with [ibmi.jobs.diagnose](tool:ibmi.jobs.diag
 
 ```json
 [
-  { "objectLibrary": "APPLIB", "objectName": "ORDERS", "objectType": "*PGM", "grantee": "*PUBLIC", "authority": "*USE" },
-  { "objectLibrary": "APPLIB", "objectName": "ORDERS", "objectType": "*PGM", "grantee": "DEVUSER", "authority": "*ALL" }
+  { "objectLibrary": "APPLIB", "objectName": "ORDERS", "objectType": "*PGM", "grantee": "*PUBLIC", "authority": "*USE",
+    "owner": "DEVUSER", "primaryGroup": null, "authorizationList": null },
+  { "objectLibrary": "APPLIB", "objectName": "ORDERS", "objectType": "*PGM", "grantee": "DEVUSER", "authority": "*ALL",
+    "owner": "DEVUSER", "primaryGroup": null, "authorizationList": null }
 ]
 ```
 
-[ibmi.authority.object.get](tool:ibmi.authority.object.get) reads the `QSYS2.OBJECT_PRIVILEGES` view. Each row also carries `raw`, every column the view returned, including the owner, the authorization list and the individual object and data authorities.
+[ibmi.authority.object.get](tool:ibmi.authority.object.get) reads the `QSYS2.OBJECT_PRIVILEGES` view. Each row has the object's `owner`, `primaryGroup` and `authorizationList`, and also carries `raw`, every column the view returned, including the individual object and data authorities.
 
-`objectType` defaults to `*FILE`, and rows of another type are dropped. For a program, data area or any other kind of object, give its type, or the answer is empty.
+`objectType` has no default. Leave it out and you get the rows of every object of that name in the library, whatever its type; give it (`*PGM`, `*FILE`) to narrow the answer to one type.
 
 This tool only reads and never asks. To change authority, the agent runs `GRTOBJAUT` or `RVKOBJAUT` with `ibmi.cl.run`, which goes through the approval for CL commands; in `host` mode both commands are in `confirmClCommands` by default, so you are asked.
 
@@ -200,7 +203,7 @@ Pass `remove: true` to receive the entry for good, as a program would. It is the
 
 > **Warning** A program waiting on the queue acts on an entry as soon as it arrives. Send to a queue that production programs read only on purpose.
 
-**Approval.** A peek never asks. Removing an entry is `dataqueue.remove`: it asks you in `prompt` mode, needs `approve: true` in `agent` mode, and in `host` mode is in `alwaysConfirm`, so you are asked every time. Sending asks you in `prompt` mode and needs `approve: true` in `agent` mode; in `host` mode it is routine, unless the connection sets `trustedLibraries` and the queue's library is not in it.
+**Approval.** A peek never asks. Removing an entry is `dataqueue.remove`, which is in `alwaysConfirm`: it asks you every time in `prompt` mode and in `host` mode, and needs `approve: true` in `agent` mode. Sending asks you in `prompt` mode and needs `approve: true` in `agent` mode; in `host` mode it is routine, unless the connection sets `trustedLibraries` and the queue's library is not in it.
 
 ## Data areas
 
@@ -234,9 +237,9 @@ Pass `remove: true` to receive the entry for good, as a program would. It is the
 
 | Type | What runs | Rules |
 |---|---|---|
-| `*CHAR` | `CHGDTAARA DTAARA(LIB/NAME (start length)) VALUE('...')` | Only the positions given change. `startPosition` defaults to 1, `length` to the length of the value. Positions past the end are refused. |
-| `*DEC` | `CHGDTAARA DTAARA(LIB/NAME) VALUE(123.45)` | The value must be a number that fits the digits and decimal positions. `startPosition` and `length` are refused. |
-| `*LGL` | `CHGDTAARA DTAARA(LIB/NAME) VALUE('1')` | 1, true, on or yes give `'1'`; 0, false, off or no give `'0'`. `startPosition` and `length` are refused. |
+| `*CHAR` | `CHGDTAARA DTAARA(LIB/NAME (start length)) VALUE('...')` | Only the positions given change. `startPosition` defaults to 1, `length` to the length of the value. Positions past the end are refused. `startPosition` and `length` are for `*CHAR` only. |
+| `*DEC` | `CHGDTAARA DTAARA(LIB/NAME) VALUE(123.45)` | The value must be a number that fits the digits and decimal positions. A `length`, or a `startPosition` other than 1, is refused. |
+| `*LGL` | `CHGDTAARA DTAARA(LIB/NAME) VALUE('1')` | 1, true, on or yes give `'1'`; 0, false, off or no give `'0'`. A `length`, or a `startPosition` other than 1, is refused. |
 
 If the type cannot be read, the data area is treated as `*CHAR`.
 
@@ -251,9 +254,9 @@ Under the default `guarded` policy and default lists:
 | Tool | `prompt` mode | `agent` mode | `host` mode |
 |---|---|---|---|
 | `ibmi.subsystems.start` | asks | `approve: true` | routine |
-| `ibmi.subsystems.end` | asks | `approve: true` | asks every time |
+| `ibmi.subsystems.end` | asks every time | `approve: true` | asks every time |
 | `ibmi.msgq.send`, `ibmi.msgq.reply` | asks | `approve: true` | routine |
 | `ibmi.dataqueue.send` | asks | `approve: true` | routine, or asks outside `trustedLibraries` |
-| `ibmi.dataqueue.receive` with `remove: true` | asks | `approve: true` | asks every time |
+| `ibmi.dataqueue.receive` with `remove: true` | asks every time | `approve: true` | asks every time |
 | `ibmi.dataarea.write` | asks | `approve: true` | routine, or asks outside `trustedLibraries` |
 | list, status, read, peek, locks, authority | never | never | never |

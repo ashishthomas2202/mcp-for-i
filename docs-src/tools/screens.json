@@ -149,7 +149,7 @@
   },
   "ibmi.tn5250.disconnect": {
     "summary": "Close a 5250 session.",
-    "details": "Closes the telnet connection of the named session (or the first session). Closing a signed-on session leaves its interactive job disconnected on the IBM i; when this session signed on and its device name is known, the server then looks for the signed-on user's own disconnected job on that device (`QSYS2.ACTIVE_JOB_INFO`, status `DSC`) and ends it with `ENDJOB OPTION(*IMMED)`. This is best effort; otherwise the system ends the job as the device and the `QDSCJOBITV` system value say.\n\nTo leave the application cleanly, sign off first (`SIGNOFF` on a command line, or the menu option) and then disconnect.",
+    "details": "Closes the telnet connection of the named session (or the first session). Closing a signed-on session leaves its interactive job disconnected on the IBM i; when this session signed on and its device name is known, the server then looks for the signed-on user's own disconnected job on that device (`QSYS2.ACTIVE_JOB_INFO`, status `DSC`) and ends it with `ENDJOB OPTION(*IMMED)`. This is best effort; otherwise the system ends the job as the device and the `QDSCJOBITV` system value say.\n\nThe job is not ended, and is left to the system, when the connection is read-only (`readOnlyMode` or the `read-only` profile) or `ENDJOB` is in `denyCommands`.\n\nTo leave the application cleanly, sign off first (`SIGNOFF` on a command line, or the menu option) and then disconnect.",
     "params": {
       "connectionName": "Saved connection name. Defaults to the active connection.",
       "session": "Which session to close. Leave out for the first session."
@@ -178,7 +178,7 @@
       "result": "{ \"running\": true, \"port\": 8005, \"job\": \"123456/QDBGSRV/QDBGSRV\" }"
     },
     "notes": [
-      "It only finds a listener on the IPv4 any-address (0.0.0.0); ibmi.debug.ready also accepts an IPv6 listener."
+      "It finds a listener on the IPv4 any-address (`0.0.0.0`) or the IPv6 any-address (`::`)."
     ],
     "related": ["ibmi.debug.ready", "ibmi.debug.startService"]
   },
@@ -198,7 +198,7 @@
   },
   "ibmi.debug.stopService": {
     "summary": "Stop the IBM i Debug Service.",
-    "details": "Runs `/QIBM/ProdData/IBMiDebugService/bin/stopDebugService.sh` in the connection's shell. Stopping it ends debug sessions that other people may be using.\n\nChecked as the `debug.end` operation (under `qsys.write`): refused in read-only mode and under the `read-only` profile. Under the default guarded policy the person is asked to approve it. With `approvalMode: \"host\"` it always asks the person, because `debug.end` is in the default `alwaysConfirm` list.",
+    "details": "Runs `/QIBM/ProdData/IBMiDebugService/bin/stopDebugService.sh` in the connection's shell. Stopping it ends debug sessions that other people may be using.\n\nChecked as the `debug.end` operation (under `qsys.write`): refused in read-only mode and under the `read-only` profile. Under the default guarded policy the person is asked every time; an earlier \"allow for this session\" does not cover it. With `approvalMode: \"host\"` it always asks the person, because `debug.end` is in the default `alwaysConfirm` list.",
     "params": {
       "connectionName": "Saved connection name. Defaults to the active connection.",
       "approve": "Only counts when the connection's `approvalMode` is `\"agent\"`: then `true` approves the stop. Ignored in the default prompt mode and in host mode."

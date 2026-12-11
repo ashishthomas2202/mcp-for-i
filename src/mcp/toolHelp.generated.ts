@@ -17,7 +17,7 @@ export const TOOL_HELP: Record<string, { summary: string; params: Record<string,
   "ibmi.actions.run": {
     "summary": "Run an action, such as a compile, against a source member or an IFS stream file and return its errors.",
     "params": {
-      "actionName": "Name of a built-in or saved action. Built-in names win when a saved action has the same name. Give this or `action`.",
+      "actionName": "Name of a built-in or saved action. A saved action wins over a built-in one of the same name. Give this or `action`.",
       "action": "An action given inline instead of by name: `name`, `command`, `environment` (`ile`, `qsh` or `pase`) required; `type`, `extensions`, `deployFirst`,…",
       "targetType": "What the action runs against: `member` or `streamfile`. `file` (a local file) is refused. Required.",
       "targetPath": "Stream file: absolute IFS path, without quotes, `$`, `;`, `|`, `&`, `<`, `>`, backslashes or `..`.",
@@ -53,7 +53,7 @@ export const TOOL_HELP: Record<string, { summary: string; params: Record<string,
       "status": "Only `ok` or only `error` records.",
       "connectionName": "Only records for this connection name.",
       "correlationId": "Only the record with this correlation ID.",
-      "since": "Only records at or after this date-time. A value that cannot be parsed is ignored."
+      "since": "Only records at or after this date-time. A value that cannot be parsed is an error."
     }
   },
   "ibmi.audit.list": {
@@ -64,7 +64,7 @@ export const TOOL_HELP: Record<string, { summary: string; params: Record<string,
       "status": "Only records with this outcome: `ok` or `error`. A call refused by the policy or declined by the person is recorded as `error`.",
       "connectionName": "Only records for this connection name, exact match. This is a filter on the log, not the connection to use.",
       "correlationId": "Only the record with this correlation ID (one per tool call).",
-      "since": "Only records at or after this time. Any date-time JavaScript can parse, for example `2026-12-01T00:00:00Z`. A value that cannot be parsed is ignored."
+      "since": "Only records at or after this time. Any date-time JavaScript can parse, for example `2026-12-01T00:00:00Z`. A value that cannot be parsed is an error."
     }
   },
   "ibmi.audit.purge": {
@@ -72,7 +72,7 @@ export const TOOL_HELP: Record<string, { summary: string; params: Record<string,
     "params": {
       "before": "Cutoff date-time; records strictly older are removed. Required. Must parse, for example `2026-06-01T00:00:00Z`.",
       "dryRun": "When true, only count what would be removed. Default false.",
-      "approve": "Only used outside `guarded` prompt and host mode: under `guarded` with `approvalMode` `agent`, and under `read-only` or `power-user`, a real purge…"
+      "approve": "Only used outside `guarded` prompt and host mode: under `guarded` with `approvalMode` `agent`, and under `power-user`, a real purge needs `approve:…"
     }
   },
   "ibmi.audit.verify": {
@@ -84,8 +84,8 @@ export const TOOL_HELP: Record<string, { summary: string; params: Record<string,
     "params": {
       "library": "Library of the object. Required.",
       "object": "The object name. Required.",
-      "objectType": "Object type, for example *PGM, *DTAARA or *DTAQ. Default *FILE.",
-      "limit": "How many rows to read at most, before the type filter. Default 500, from 1 to 5000.",
+      "objectType": "Object type, for example *FILE, *PGM or *DTAARA. Leave it out to get every object of that name in the library.",
+      "limit": "How many rows at most. Default 500, from 1 to 5000.",
       "connectionName": "The saved connection to use. Left out, the active connection."
     }
   },
@@ -150,8 +150,8 @@ export const TOOL_HELP: Record<string, { summary: string; params: Record<string,
       "host": "Host name or IP address of the IBM i.",
       "port": "SSH port. Default 22.",
       "username": "IBM i user profile to sign on with.",
-      "privateKeyPath": "Full path, on the computer that runs the server, of an OpenSSH private key for this user. `~` is not expanded.",
-      "settings": "Per-connection settings that override the global ones, for example `currentLibrary`, `libraryList`, `sqlTransport`, `sessionIdleMinutes` or the…"
+      "privateKeyPath": "Full path, on the computer that runs the server, of an OpenSSH private key for this user. May start with `~` for your home folder.",
+      "settings": "Per-connection settings that override the global ones, for example `currentLibrary`, `libraryList`, `sessionIdleMinutes` or the `tn5250*` and…"
     }
   },
   "ibmi.connections.delete": {
@@ -171,7 +171,7 @@ export const TOOL_HELP: Record<string, { summary: string; params: Record<string,
       "host": "New host name or IP address.",
       "port": "New SSH port.",
       "username": "New IBM i user profile.",
-      "privateKeyPath": "New full path of an OpenSSH private key on this computer.",
+      "privateKeyPath": "New full path of an OpenSSH private key on this computer. May start with `~` for your home folder.",
       "settings": "Settings to add or change; merged into the existing ones. Same keys as for `ibmi.connections.add`."
     }
   },
@@ -189,7 +189,7 @@ export const TOOL_HELP: Record<string, { summary: string; params: Record<string,
       "library": "Library of the data area. Required.",
       "dataArea": "The data area name. Required.",
       "value": "The new value, as text. Required.",
-      "startPosition": "*CHAR only: the first position to change, from 1 to 2000. Default 1. Leave it out for *DEC and *LGL.",
+      "startPosition": "*CHAR only: the first position to change, from 1 to 2000. Default 1. For *DEC and *LGL only 1, or leaving it out, is accepted.",
       "length": "*CHAR only: how many positions to change, from 1 to 2000. Default the length of value (at least 1). Leave it out for *DEC and *LGL.",
       "connectionName": "The saved connection to use. Left out, the active connection.",
       "approve": "Only used when the connection's approvalMode is `agent`: set true to confirm. Ignored in `prompt` and `host` mode."
@@ -358,6 +358,8 @@ export const TOOL_HELP: Record<string, { summary: string; params: Record<string,
     "params": {
       "path": "Absolute IFS directory to search under.",
       "term": "Part of the file name to look for. Case does not matter.",
+      "maxResults": "Most files to return. Default 2000, from 1 to 20000. `truncated` says when there were more.",
+      "timeoutMs": "How long to wait, in milliseconds. Default 60000, from 1000 to 600000.",
       "connectionName": "Saved connection to use. Defaults to the active connection."
     }
   },
@@ -521,17 +523,19 @@ export const TOOL_HELP: Record<string, { summary: string; params: Record<string,
     "summary": "Hold a job with HLDJOB.",
     "params": {
       "jobName": "The job as number/user/name (123456/DEVUSER/NIGHTLY). Required.",
-      "holdOnJobQueue": "true sends HOLD(*JOBQ), false (default) HOLD(*NO).",
+      "holdSpooledFiles": "true also holds the job's spooled files (SPLFILE(*YES)). Default false (SPLFILE(*NO)).",
+      "holdOnJobQueue": "Does nothing. Kept so older calls still work: a job waiting on a job queue is held there in any case.",
       "connectionName": "The saved connection to use. Left out, the active connection.",
       "approve": "Only used when the connection's approvalMode is `agent`: set true to confirm. Ignored in `prompt` and `host` mode."
     }
   },
   "ibmi.jobs.list": {
-    "summary": "List jobs on the system, active ones first, with optional filters for subsystem, user and status.",
+    "summary": "List the active jobs on the system, with optional filters for subsystem, user and status.",
     "params": {
       "subsystem": "Only jobs in this subsystem, for example QBATCH. Exact name.",
       "userName": "Only jobs of this user. For active jobs this is the user the job runs under (AUTHORIZATION_NAME); for the other rows it is the job user.",
       "status": "Only jobs whose status contains this text, for example MSGW or RUN.",
+      "includeNotActive": "true also lists jobs on a job queue and ended jobs that still have output. Without `userName` these are the signed-on user's own. Default false.",
       "limit": "How many jobs at most. Default 200, from 1 to 5000.",
       "connectionName": "The saved connection to use. Left out, the active connection."
     }
@@ -677,8 +681,9 @@ export const TOOL_HELP: Record<string, { summary: string; params: Record<string,
       "retentionDays": "Keep receivers detached fewer than this many days. Required; allowed 1 to 36500.",
       "maxDeletes": "Most receivers to delete (or list) in one call. Default 50, allowed 1 to 500.",
       "dryRun": "When true (the default), only list candidates. Set false to delete.",
+      "includeUnsaved": "When true, receivers that were never saved are candidates too. Their journal entries are lost for good when they are deleted. Default false.",
       "connectionName": "Saved connection to use. Defaults to the active connection.",
-      "approve": "Needed for `dryRun: false` under `guarded` with `approvalMode` `agent`, and under `read-only` or `power-user`. Ignored when the person is asked."
+      "approve": "Needed for `dryRun: false` under `guarded` with `approvalMode` `agent`, and under `power-user`. Ignored when the person is asked."
     }
   },
   "ibmi.journal.startIfs": {
@@ -1207,6 +1212,8 @@ export const TOOL_HELP: Record<string, { summary: string; params: Record<string,
     "params": {
       "path": "Absolute IFS file or directory to search under.",
       "term": "Text to look for. Matched literally and without regard to case.",
+      "maxResults": "Most matching lines to return. Default 2000, from 1 to 20000. `truncated` says when there were more.",
+      "timeoutMs": "How long to wait, in milliseconds. Default 60000, from 1000 to 600000.",
       "connectionName": "Saved connection to use. Defaults to the active connection."
     }
   },
@@ -1218,7 +1225,7 @@ export const TOOL_HELP: Record<string, { summary: string; params: Record<string,
       "sourceFile": "Source file to search. Required.",
       "term": "Text to find. Give `term` or `terms` (or both).",
       "terms": "Several texts to find in one pass, up to 20 in total with `term`. A line matching any of them is returned.",
-      "members": "Which members: a name, a generic name such as `ORD*`, or a list of names. Default `*` (all).",
+      "members": "Which members: a name, a generic name such as `ORD*`, or a list of names (more than 1,000 names work too). Default `*` (all).",
       "caseSensitive": "true: match case exactly. Default false.",
       "before": "Context lines before each match, 0 to 50. Default 0. Not available with pfgrep.",
       "after": "Context lines after each match, 0 to 50. Default 0.",
@@ -1363,7 +1370,7 @@ export const TOOL_HELP: Record<string, { summary: string; params: Record<string,
     "summary": "Run one or more SQL statements of any kind (INSERT, UPDATE, DELETE, DDL, CALL), plus CL lines, after the connection's policy checks.",
     "params": {
       "sql": "The SQL text: one or more statements separated by semicolons, and `@` lines for CL commands.",
-      "single": "Send the text as one statement, without cutting it at the semicolons inside it. For BEGIN ... END bodies.",
+      "single": "Send the text as one statement, without cutting it at the semicolons inside it. For BEGIN ... END bodies. Needs the persistent SQL job (Mapepire).",
       "timeoutMs": "Time limit in milliseconds for the whole call. Default 45000, from 1000 to 300000. When reached, the running statement is cancelled on the IBM i.",
       "job": "Name of an SQL job opened with ibmi.sql.jobs.open to run it in, instead of the connection's own job.",
       "connectionName": "Saved connection to use. Default: the active connection.",
@@ -1436,9 +1443,10 @@ export const TOOL_HELP: Record<string, { summary: string; params: Record<string,
     }
   },
   "ibmi.subsystems.list": {
-    "summary": "List the subsystems that have jobs, with a count of jobs in each.",
+    "summary": "List subsystems with their status, library, active job count and job limit.",
     "params": {
       "limit": "How many subsystems at most. Default 200, from 1 to 5000.",
+      "includeInactive": "true also lists subsystems that are not started. Default false.",
       "connectionName": "The saved connection to use. Left out, the active connection."
     }
   },
@@ -1451,7 +1459,7 @@ export const TOOL_HELP: Record<string, { summary: string; params: Record<string,
     }
   },
   "ibmi.subsystems.status": {
-    "summary": "List the jobs in one subsystem.",
+    "summary": "Show one subsystem: whether it is active, its library, job limit and monitor job, and the jobs running in it.",
     "params": {
       "subsystem": "The subsystem name, for example QBATCH. Required.",
       "limit": "How many jobs at most. Default 500, from 1 to 5000.",

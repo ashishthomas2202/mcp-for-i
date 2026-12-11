@@ -232,7 +232,8 @@ A real TN5250 client: connects to the saved connection's host on port 23 (or 992
 ## 3) High-Value Behaviors Users Often Miss
 
 ### 3.1 Guarded Approvals
-- In guarded policy, risky operations wait for the user to confirm them in the MCP client; the agent cannot approve them itself.
+- In guarded policy, risky operations wait for the user to confirm them in the MCP client; the agent cannot approve them itself. By default these are SQL writes, CL commands, deploy syncs, IFS writes and deletes, and member and object changes.
+- "Allow for this session" covers routine work only. Deletes, ends, renames and moves, and CL or SQL that destroys (`DLTLIB`, `CLRPFM`, `DROP TABLE` ...), ask every time.
 - With `approvalMode: "agent"` (for clients without prompts), `approve=true` from the agent is accepted instead.
 
 ### 3.2 Audit Data Lifecycle
@@ -250,11 +251,18 @@ A real TN5250 client: connects to the saved connection's host on port 23 (or 992
 - Optional signing creates:
   - `<outputPath>.sig`
   - `<outputPath>.sha256`
+- Set the signing key in the server environment variable `MCP_FOR_I_EVIDENCE_SIGNING_KEY`. A key passed as the `signingKey` argument is seen by the agent.
+- `preset` only labels the report; every preset collects the same data.
+
+### 3.5 Saved but not used by the server
+- Object filters (`ibmi.filters.*`) and their `protected` flag are stored for clients that show them. The server does not apply them to any tool call.
+- The action field `runOnProtected` is stored but not checked.
+- The settings `tempLibrary` and `autoClearTempData` are accepted but not used.
 
 ## 4) Useful Local Paths and Env Knobs
 
 ### 4.1 Config and Audit Storage
-- Config base directory: from local MCP-for-i config store (`~/.mcp-for-i` on typical setups).
+- Config base directory: `%APPDATA%\mcp-for-i` on Windows, `~/Library/Application Support/mcp-for-i` on macOS, `$XDG_CONFIG_HOME/mcp-for-i` or `~/.config/mcp-for-i` on Linux.
 - Default audit log path:
   - `<configDir>/audit/tool-audit.jsonl`
 

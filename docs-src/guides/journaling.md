@@ -91,24 +91,24 @@ Names are checked as IBM i object names before anything runs, so special values 
 | Attach a new receiver | [ibmi.journal.receiver.change](tool:ibmi.journal.receiver.change) | `CHGJRN JRN(lib/jrn) JRNRCV(lib/rcv)`; create the receiver first |
 | Journal a physical file | [ibmi.journal.startPf](tool:ibmi.journal.startPf) | `STRJRNPF FILE(lib/file) JRN(lib/jrn) IMAGES(*BOTH or *AFTER)` |
 | Stop journaling a file | [ibmi.journal.endPf](tool:ibmi.journal.endPf) | `ENDJRNPF FILE(lib/file)` |
-| Journal an IFS object | [ibmi.journal.startIfs](tool:ibmi.journal.startIfs) | `STRJRNOBJ OBJ(('path' *STMF or *DIR)) JRN(lib/jrn)` |
-| Stop journaling an IFS object | [ibmi.journal.endIfs](tool:ibmi.journal.endIfs) | `ENDJRNOBJ OBJ(('path' *STMF or *DIR))` |
+| Journal an IFS object | [ibmi.journal.startIfs](tool:ibmi.journal.startIfs) | `STRJRN OBJ(('path')) JRN('/QSYS.LIB/lib.LIB/jrn.JRN')`, with `INHERIT(*YES)` for a `*DIR` |
+| Stop journaling an IFS object | [ibmi.journal.endIfs](tool:ibmi.journal.endIfs) | `ENDJRN OBJ(('path'))` |
 
-> **Note** On IBM i, IFS objects are normally journaled with `STRJRN` and `ENDJRN`. If [ibmi.journal.startIfs](tool:ibmi.journal.startIfs) or [ibmi.journal.endIfs](tool:ibmi.journal.endIfs) returns a CPF error, read the message; you can run `STRJRN OBJ('/home/DEVUSER/project/data.csv') JRN(APPLIB/APPJRN)` with [ibmi.cl.run](tool:ibmi.cl.run) instead.
+> **Note** For a directory (`objectType: "*DIR"`), [ibmi.journal.startIfs](tool:ibmi.journal.startIfs) journals the directory itself, and objects created in it later inherit journaling (`INHERIT(*YES)`). Objects already in it are not journaled by that call.
 
 ### What the policy does with these tools
 
 - Creating journals and receivers, changing receivers and starting journaling are library writes (`qsys.write`). Under `guarded` in prompt mode you are asked; in agent mode the agent must pass `approve: true`; in host mode they run unless `trustedLibraries` is set and a library named in the call is outside it.
-- Ending journaling (`journal.end`) asks in prompt mode as a library write, and always asks in host mode, because `journal.end` is in the default `alwaysConfirm`. Ending journaling can break commitment control, recovery or replication that depends on the journal.
+- Ending journaling (`journal.end`) asks every time in prompt mode and in host mode, because `journal.end` is in the default `alwaysConfirm`. "Allow for this session" does not cover it. Ending journaling can break commitment control, recovery or replication that depends on the journal.
 - All of them are refused under `read-only` and with `readOnlyMode`.
 - `allowLibraries`/`denyLibraries` apply to `library`, `journalLibrary` and `receiverLibrary`, and `allowPaths`/`denyPaths` to the IFS `path`.
-- These commands are built by the tools, so `allowCommands` and `denyCommands` do not apply to them.
+- These commands are built by the tools. They are checked against `denyCommands`, so `denyCommands: ["ENDJRNPF"]` refuses [ibmi.journal.endPf](tool:ibmi.journal.endPf). They are not checked against `allowCommands`.
 
 ## Receiver retention
 
 Detached receivers pile up. [ibmi.journal.receivers.retention](tool:ibmi.journal.receivers.retention) finds the ones detached longer than a number of days and can delete them.
 
-It reads `QSYS2.JOURNAL_RECEIVER_INFO` for the journal. A receiver is a candidate when it has a detach timestamp at or before now minus `retentionDays`; the attached receiver never is.
+It reads `QSYS2.JOURNAL_RECEIVER_INFO` for the journal. A receiver is a candidate when it has a detach timestamp at or before now minus `retentionDays`; the attached receiver never is. Only receivers that have been saved (they have a `saveTimestamp`) are listed and deleted. The ones that were never saved are returned in `skippedUnsaved` and left alone, unless the call passes `includeUnsaved: true`.
 
 1. Ask "Which receivers of APPJRN have been detached more than 30 days?". The default is a dry run:
 
@@ -118,20 +118,22 @@ It reads `QSYS2.JOURNAL_RECEIVER_INFO` for the journal. A receiver is a candidat
 
    ```json
    {
-     "ok": true, "dryRun": true, "retentionDays": 30, "maxDeletes": 50, "totalCandidates": 2,
+     "ok": true, "dryRun": true, "retentionDays": 30, "maxDeletes": 50, "includeUnsaved": false, "totalCandidates": 1,
+     "skippedUnsaved": [
+       { "receiverLibrary": "APPLIB", "receiver": "APPRCV0002", "detachTimestamp": "2026-10-30 23:00:03.000000", "saveTimestamp": null }
+     ],
      "candidates": [
-       { "receiverLibrary": "APPLIB", "receiver": "APPRCV0001", "detachTimestamp": "2026-10-02 23:00:04.000000" },
-       { "receiverLibrary": "APPLIB", "receiver": "APPRCV0002", "detachTimestamp": "2026-10-30 23:00:03.000000" }
+       { "receiverLibrary": "APPLIB", "receiver": "APPRCV0001", "detachTimestamp": "2026-10-02 23:00:04.000000", "saveTimestamp": "2026-10-03 01:10:22.000000" }
      ]
    }
    ```
 
-2. Make sure those receivers are saved.
-3. Ask to delete them. The agent passes `dryRun: false`; each candidate, up to `maxDeletes` (default 50, at most 500), is deleted with `DLTJRNRCV JRNRCV(lib/rcv) DLTOPT(*IGNINQMSG)`.
+2. Save the receivers in `skippedUnsaved` if you want them deleted too, and run the dry run again.
+3. Ask to delete them. The agent passes `dryRun: false`; each candidate, up to `maxDeletes` (default 50, at most 500), is deleted with `DLTJRNRCV JRNRCV(lib/rcv)`.
 
-> **Warning** `DLTOPT(*IGNINQMSG)` deletes a receiver without the inquiry message the system would send for a receiver that was never saved. The tool does not check save status. Save first.
+> **Warning** With `includeUnsaved: true`, receivers that were never saved become candidates too, and are deleted with `DLTOPT(*IGNINQMSG)`, which skips the inquiry message the system would send. Their journal entries are then lost for good.
 
-A real delete always needs approval under `guarded` (in prompt mode you are asked, then asked once more as a library write; in host mode it is in `alwaysConfirm`). Under `guarded` agent mode, `read-only` and `power-user` it needs `approve: true`, and under `read-only` the deletes are then refused. The result lists each receiver with `ok` and any `error`. Receiver libraries come from the system, so only `journalLibrary` is checked against the library lists.
+A real delete always needs approval under `guarded`: in prompt mode you are asked once, every time; in host mode it is in `alwaysConfirm`. Under `guarded` agent mode and `power-user` it needs `approve: true`. Under `read-only`, and with `readOnlyMode`, it is refused. `DLTJRNRCV` in `denyCommands` refuses it too. The result lists each receiver with `ok` and any `error`. A receiver can live in another library than the journal, so each receiver's library is checked against `allowLibraries` and `denyLibraries`; one that is blocked is reported with `ok: false` and is not deleted.
 
 ## The security audit journal (QAUDJRN)
 
@@ -173,7 +175,7 @@ The query is read-only and runs under every profile without asking.
 | `qaudjrn` | Number of `QSYS/QAUDJRN` entries in the period (`returned`), counts `byCode`, `byEntryType` and `byUser` |
 | `raw` | Only with `includeRaw: true`: the audit records and QAUDJRN entries themselves |
 
-The report also carries `source`, `preset`, `generatedAt` and `sinceTimestamp`. The `preset` (`phase6_baseline`, `qaudjrn_daily` or `journal_retention`) is a label; the content is the same for each.
+The report also carries `source`, `preset`, `generatedAt` and `sinceTimestamp`. The `preset` (`phase6_baseline`, `qaudjrn_daily` or `journal_retention`) only labels the report; the content is the same for each.
 
 `auditLimit` and `qaudLimit` (default 1000 each) cap how many records are read; the local audit reader stops at 5000. Counts are over the records read, so raise the limits for a busy period.
 
@@ -190,7 +192,7 @@ Ask "Make today's compliance report for DEV400 and save it signed in my project 
 - Without `outputPath` the report comes back in the answer.
 - With `outputPath` it is written as JSON to that file, which must be inside the allowed local roots.
 - With `sign: true`, two more files are written: `<outputPath>.sha256` with the SHA-256 digest of the report, and `<outputPath>.sig` with an HMAC-SHA256 signature made with your signing key. Anyone with the same key can recompute the signature to show the file was not changed.
-- The signing key comes from `signingKey` or from `MCP_FOR_I_EVIDENCE_SIGNING_KEY`. Set the environment variable in the MCP server's configuration so the key never passes through the agent. The argument is redacted in the audit log, but it is still sent through the chat.
+- The signing key comes from `MCP_FOR_I_EVIDENCE_SIGNING_KEY` or from the `signingKey` argument. Prefer the environment variable, set in the MCP server's configuration, so the key never passes through the agent. A key passed as the argument is seen by the agent and its client; it is redacted in the audit log, but it has still been sent through the chat.
 
 The QAUDJRN part needs the authority described above; if that query fails, no report is produced. The tool changes nothing on the IBM i and asks for no approval, under any profile.
 

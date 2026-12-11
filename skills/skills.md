@@ -15,7 +15,8 @@ Default to lowest level that can complete the task.
 
 ### 1.2 Approval Rule
 - Under the guarded policy the user confirms write/destructive operations in the MCP client; you cannot approve them yourself.
-- `approve: true` only counts when the connection's `approvalMode` is `"agent"`.
+- By default (`approvalMode: "prompt"`) `approve: true` is ignored and the person is asked. It only counts when the connection's `approvalMode` is `"agent"`, or for the few always-ask operations (library delete, audit purge, receiver delete) under the `power-user` profile.
+- Deletes, ends, renames and moves, and CL or SQL that destroys (`DLTLIB`, `CLRPFM`, `DROP TABLE` ...), ask every time. An "allow for this session" answer covers routine work only.
 - If the user declines, stop and ask what they want instead. Do not retry or route around the policy.
 
 ### 1.3 Verification Tiers (Avoid Over-Testing)
@@ -71,7 +72,7 @@ For IFS targets:
 ### 5.1 Edit a Source Member Safely
 1. Pre-check: list/resolve library, source file, member.
 2. Read current member (`ibmi.qsys.members.read`) and preserve baseline in report.
-3. Write updated source (`ibmi.qsys.members.write` with `approve: true`).
+3. Write updated source (`ibmi.qsys.members.write`). Under the guarded policy the person is asked to approve it; `approve: true` is ignored by default.
 4. Verify by re-reading member and (optional) searching for expected marker text.
 5. If compile requested, run compile CL via `ibmi.cl.run`, then inspect `ibmi.joblog.get`.
 6. Post-check Tier A complete.
@@ -91,7 +92,7 @@ For IFS targets:
 
 ### 5.4 SQL + CL Operation
 1. Use `ibmi.sql.query` for read probes.
-2. Use `ibmi.sql.execute` for writes with `approve: true`.
+2. Use `ibmi.sql.execute` for writes. Under the guarded policy the person is asked to approve it; `approve: true` is ignored by default.
 3. For CL, use `ibmi.cl.run` with explicit command and timeout.
 4. Validate side effects with one read tool on affected surface.
 
@@ -105,7 +106,7 @@ For IFS targets:
 1. `ibmi.audit.verify`
 2. query event surfaces (`audit.list`, `journal.entries.query`, `qaudjrn.events.query`)
 3. export/report (`audit.export`, `compliance.report.generate`)
-4. for retention, run `dryRun` first, then approved execution
+4. for retention, run `dryRun` first, then the real run, which the person approves. Receiver retention deletes only receivers that have been saved, unless `includeUnsaved: true` is passed
 
 ## 6) Tool Selection Rules
 
@@ -186,6 +187,6 @@ Connection: <saved connection name>
 Scope: <library/path/object>
 Risk level: <L0/L1/L2/L3>
 Verification tier: <Tier A/B/C>
-Constraints: guarded policy, approve writes, no broad regression tests
+Constraints: guarded policy (the person approves writes), no broad regression tests
 Deliverable: changes + evidence + cleanup + issues
 ```

@@ -10,7 +10,7 @@ The short version:
 - Each saved connection has a **policy**: `read-only`, `guarded` (the default) or `power-user`.
 - Under `guarded`, risky operations wait for **your** approval, shown by your MCP client. The agent cannot approve them for you.
 - Allow and deny lists can limit commands, libraries and IFS paths on any profile.
-- The agent cannot change the policy. You change it in the web UI (`mcp-for-i control`) or in `config.json`.
+- The agent cannot change the policy. You choose the policy profile in the web UI (`mcp-for-i control`); the other policy fields are changed in `config.json`.
 - Every call is written to a tamper-evident [audit log](guide:audit-trail) on your PC.
 
 None of this replaces IBM i security. The agent works with the authority of the connection's user profile. The strongest limit you can set is a user profile that cannot do what you do not want done.
@@ -24,7 +24,7 @@ For every tool call, mcp-for-i does this:
 3. For tools that change the system:
    1. **`readOnlyMode`**: if the connection setting is on, the call is refused.
    2. **Profile**: under `read-only` the call is refused.
-   3. **Command lists**: CL run by `ibmi.cl.run`, actions and the 5250 command line is checked against `allowCommands` and `denyCommands`.
+   3. **Command lists**: CL run by `ibmi.cl.run`, actions and the 5250 command line is checked against `allowCommands` and `denyCommands`. CL that a tool builds itself is checked against `denyCommands`.
    4. **Approval**: under `guarded`, the operation may need your approval (see below).
 4. **Run** the operation.
 5. **Record** the call, its redacted arguments and its outcome in the audit log, whether it ran, failed or was refused.
@@ -47,10 +47,11 @@ The allow and deny lists apply under every profile.
 
 Every tool that changes the IBM i calls the same check, and under `read-only` that check refuses: member and IFS writes, `ibmi.sql.execute`, `ibmi.cl.run`, actions, compiles, journal changes, job and spool changes, 5250 key presses and so on.
 
+The operations that always ask under `guarded` (deleting a library, [ibmi.audit.purge](tool:ibmi.audit.purge), deleting journal receivers) are refused too. `approve: true` does not change that.
+
 What `read-only` does not stop, because nothing changes on the IBM i:
 
 - Tools that write files on your PC: [ibmi.audit.export](tool:ibmi.audit.export), [ibmi.compliance.report.generate](tool:ibmi.compliance.report.generate) and downloads. They are limited to the allowed local folders (see "Files on your PC" below).
-- [ibmi.audit.purge](tool:ibmi.audit.purge) of the local audit log, when the agent passes `approve: true`.
 - A `SELECT` that calls a user-defined function which itself changes data. [ibmi.sql.query](tool:ibmi.sql.query) checks the statement text, not what a function does.
 
 There is also a separate connection setting, `readOnlyMode`. It refuses the same writes at the start of each write tool and in the IBM i content layer. Use both on systems you care about.
@@ -60,7 +61,7 @@ There is also a separate connection setting, `readOnlyMode`. It refuses the same
 `guarded` lets the agent change things, but the operations listed in `requireApprovalFor` wait for approval. The default list is:
 
 ```json
-["sql.write", "cl.run", "deploy.sync", "ifs.delete", "qsys.write"]
+["sql.write", "cl.run", "deploy.sync", "ifs.delete", "ifs.write", "qsys.write"]
 ```
 
 | Operation | Covers |
@@ -69,9 +70,10 @@ There is also a separate connection setting, `readOnlyMode`. It refuses the same
 | `cl.run` | [ibmi.cl.run](tool:ibmi.cl.run) in the ILE environment |
 | `qsys.write` | Library writes: members, source files, objects, compiles, journals, jobs, spool, data areas, library list changes, and IFS writes under `/QSYS.LIB` |
 | `ifs.delete` | [ibmi.ifs.delete](tool:ibmi.ifs.delete) and the source side of an IFS move |
+| `ifs.write` | IFS writes outside `/QSYS.LIB`: [ibmi.ifs.write](tool:ibmi.ifs.write), [ibmi.ifs.mkdir](tool:ibmi.ifs.mkdir), [ibmi.ifs.upload](tool:ibmi.ifs.upload), [ibmi.ifs.copy](tool:ibmi.ifs.copy) and the target side of an IFS move |
 | `deploy.sync` | Deploy uploads and syncs |
 
-> **Warning** `ifs.write` is not in the default list. Under the default `guarded` policy the agent can write, upload and create IFS files outside `/QSYS.LIB` without asking. Add `"ifs.write"` to `requireApprovalFor`, or limit paths with `allowPaths`, if that matters on the system.
+> **Note** A connection whose `config.json` has its own `requireApprovalFor` list keeps that list. If it was written before `ifs.write` joined the default, add `"ifs.write"` to it, or the agent can write, upload and create IFS files outside `/QSYS.LIB` without asking.
 
 Some operations always ask under `guarded`, whatever `requireApprovalFor` says, and never accept "allow for this session":
 
@@ -79,9 +81,13 @@ Some operations always ask under `guarded`, whatever `requireApprovalFor` says, 
 - Deleting a library with [ibmi.objects.delete](tool:ibmi.objects.delete).
 - [ibmi.audit.purge](tool:ibmi.audit.purge) and receiver deletes by [ibmi.journal.receivers.retention](tool:ibmi.journal.receivers.retention).
 
+A library delete and a receiver delete ask once per call.
+
+Operations that are in `requireApprovalFor` but destroy or stop something also ask every time. "Allow for this session" never covers them: see "prompt mode" below.
+
 ### power-user
 
-`power-user` runs changes without asking. The allow and deny lists, `readOnlyMode` and the built-in path and library guards still apply. Three operations still need `approve: true` from the agent: deleting a library, purging the audit log and deleting journal receivers. Use `power-user` only where a mistake is cheap.
+`power-user` runs changes without asking. The allow and deny lists, `readOnlyMode` and the built-in path and library guards still apply. Three operations still need `approve: true` from the agent: deleting a library, purging the audit log and deleting journal receivers. `denyCommands` also stops the CL that tools build themselves. Use `power-user` only where a mistake is cheap.
 
 ## Allow and deny lists
 
@@ -89,20 +95,20 @@ All lists are optional and matched without regard to case. A deny entry always w
 
 | List | Entries | Effect |
 |---|---|---|
-| `denyCommands` / `allowCommands` | CL command names, trailing `*` for generic (`DLT*`). A library qualifier is ignored, so `DLTLIB` also matches `QSYS/DLTLIB`. | With `allowCommands` set, only listed commands run, and `qsh`/`pase` commands are refused because shell text cannot be checked. |
+| `denyCommands` / `allowCommands` | CL command names, trailing `*` for generic (`DLT*`). A library qualifier is ignored, so `DLTLIB` also matches `QSYS/DLTLIB`. | `denyCommands` stops a command wherever it comes from, including CL a tool builds itself. With `allowCommands` set, only listed commands run when the agent writes the CL, and `qsh`/`pase` commands are refused because shell text cannot be checked. |
 | `denyLibraries` / `allowLibraries` | Library names, trailing `*` allowed (`DEV*`). | Checked for every argument that names a library: `library`, `journalLibrary`, `receiverLibrary`, `objectLibrary`, `libraryList`, qualified `LIB/OBJ` values and `/QSYS.LIB/<lib>.LIB/...` paths. With `allowLibraries` set, `*LIBL` and generic names are refused, because they cannot be checked. |
 | `denyPaths` / `allowPaths` | Absolute IFS paths. An entry covers the path and everything below it; `*` matches within one path segment. | With `allowPaths` set, relative paths are refused. |
 
 The command lists apply to [ibmi.cl.run](tool:ibmi.cl.run), the expanded command of [ibmi.actions.run](tool:ibmi.actions.run), text on a recognised `===>` command line in a 5250 session, the object tools and CL embedded in SQL. A `QCMDEXC` call whose command is not a string literal is refused while a command list is set.
 
-> **Note** Tools that build a fixed command of their own, such as the journal tools (`CRTJRN`, `ENDJRNPF`, `DLTJRNRCV`), are not checked against the command lists. Block them with the profile, the library lists, or IBM i authority.
+> **Note** Tools that build a fixed command of their own are checked against `denyCommands`, not against `allowCommands`. With `denyCommands: ["HLDJOB", "DLTJRNRCV"]`, [ibmi.jobs.hold](tool:ibmi.jobs.hold) and the receiver deletes of [ibmi.journal.receivers.retention](tool:ibmi.journal.receivers.retention) are refused; the same goes for the journal tools (`CRTJRN`, `ENDJRNPF` and so on). An `allowCommands` list does not limit these tools: it is about the CL the agent writes (`ibmi.cl.run`, actions). To keep the agent away from a whole tool, use the profile, the library lists, or IBM i authority.
 
 ## Built-in guards
 
 These apply on every profile and cannot be turned off:
 
 - **IFS deletes** refuse empty or relative paths, `..`, wildcards, `/`, any top-level directory, `/home/<user>`, `/QSYS.LIB/<lib>.LIB`, second-level directories under `/QOpenSys` and `/QIBM`, and IBM product and system locations (`/QIBM/ProdData`, `/QSYS.LIB/QSYS.LIB`, `QSYS2`, `QUSRSYS`, `QGPL`). A recursive delete needs a path at least three levels deep, repeated in `confirmPath`. The same guard applies to IFS copy destinations and move sources and targets.
-- **System libraries**: the object tools and member copy and change tools refuse to change `QSYS`, `QSYS2`, `QUSRSYS`, `QRECOVERY`, `QSPL`, `SYSIBM` and similar libraries, any name starting with `QSYS` or `#`. Deleting a whole library also refuses any name starting with `Q`, and needs `confirmName` equal to the library name.
+- **System libraries**: the object tools and the member tools (write, create, rename, delete, copy, change) and [ibmi.qsys.sourcefiles.create](tool:ibmi.qsys.sourcefiles.create) refuse to change `QSYS`, `QSYS2`, `QUSRSYS`, `QRECOVERY`, `QSPL`, `SYSIBM` and similar libraries, any name starting with `QSYS` or `#`. Deleting a whole library also refuses any name starting with `Q`, and needs `confirmName` equal to the library name. [ibmi.qsys.libraries.create](tool:ibmi.qsys.libraries.create) refuses the same reserved names, so it cannot create a library whose name starts with `Q` or `#`.
 - **Read-only SQL**: [ibmi.sql.query](tool:ibmi.sql.query) accepts exactly one `SELECT`, `WITH` or `VALUES` statement. It refuses `@` CL lines, any `QCMDEXC`, and data-change table references such as `FINAL TABLE (DELETE ...)`.
 - **Protected settings**: [ibmi.connections.add](tool:ibmi.connections.add) and [ibmi.connections.update](tool:ibmi.connections.update) refuse to set `policy`, `readOnlyMode`, `tempDir`, `tempLibrary`, `autoClearTempData` or the `mapepire*` settings.
 - **Files on your PC**: tools that read or write local files only accept paths inside the allowed local roots (default: the working directory and your home directory). Credential folders such as `~/.ssh` and the mcp-for-i config directory are always refused. Set `MCP_FOR_I_ALLOWED_LOCAL_ROOTS` or `settings.allowedLocalRoots` to change the roots.
@@ -123,8 +129,8 @@ Of the 160 tools:
 | Kind | Count | Examples |
 |---|---|---|
 | Read-only | 71 | [ibmi.qsys.members.read](tool:ibmi.qsys.members.read), [ibmi.sql.query](tool:ibmi.sql.query), [ibmi.audit.list](tool:ibmi.audit.list) |
-| Change things, not destructive | 46 | [ibmi.qsys.members.create](tool:ibmi.qsys.members.create), [ibmi.journal.startPf](tool:ibmi.journal.startPf), [ibmi.libl.add](tool:ibmi.libl.add) |
-| Destructive | 43 | [ibmi.qsys.members.write](tool:ibmi.qsys.members.write), [ibmi.cl.run](tool:ibmi.cl.run), [ibmi.sql.execute](tool:ibmi.sql.execute), [ibmi.ifs.delete](tool:ibmi.ifs.delete) |
+| Change things, not destructive | 48 | [ibmi.qsys.members.create](tool:ibmi.qsys.members.create), [ibmi.journal.startPf](tool:ibmi.journal.startPf), [ibmi.libl.add](tool:ibmi.libl.add) |
+| Destructive | 41 | [ibmi.qsys.members.write](tool:ibmi.qsys.members.write), [ibmi.cl.run](tool:ibmi.cl.run), [ibmi.sql.execute](tool:ibmi.sql.execute), [ibmi.ifs.delete](tool:ibmi.ifs.delete) |
 
 Two read-only tools are open-world: [ibmi.docs.search](tool:ibmi.docs.search) and [ibmi.docs.open](tool:ibmi.docs.open), which read IBM documentation. 101 tools are idempotent. A tool that mcp-for-i does not list is treated as destructive.
 
@@ -154,10 +160,19 @@ Accept to let it run. Decline to stop it.
 
 - **Accept** runs this call.
 - **Decline**, or closing the prompt, stops it. The agent gets `Operation 'cl.run' was not confirmed by the user, so it did not run.`
-- Many prompts offer a checkbox, **Allow this kind of change on this connection until the server restarts**. It covers every later operation of the same kind on that connection, for example every `qsys.write` or every `cl.run`, until the MCP server stops. It is kept in memory only. It is not offered for shell commands, IFS deletes, library deletes, audit purges or receiver deletes.
+- Many prompts offer a checkbox, **Allow this kind of change on this connection until the server restarts**. It covers every later operation of the same kind on that connection, for example every `qsys.write` or every `cl.run`, until the MCP server stops. It is kept in memory only. It is not offered for shell commands, IFS deletes, library deletes, audit purges or receiver deletes, nor for the operations listed below.
 - If nobody answers within 10 minutes, the request fails and the operation does not run.
 
-> **Warning** "Allow for this session" on `qsys.write` also covers member deletes, renames and object deletes, because they are all library writes. On `cl.run` it covers every CL command, `DLTLIB` included. Tick it only for work you would approve one call at a time anyway.
+"Allow for this session" covers routine work only. These ask every time, whatever you allowed before, and their prompt has no checkbox:
+
+- Deletes, ends, renames and moves: deleting or renaming a member, deleting, moving or renaming an object, ending a job or a subsystem, deleting or moving a spooled file, ending journaling, and the other operations in the `alwaysConfirm` list (listed under "host mode" below).
+- CL that destroys or changes authority, by the `confirmClCommands` list: `DLTLIB`, `CLRPFM`, `ENDJOB`, `GRTOBJAUT` and so on.
+- SQL that destroys, by the `confirmSqlVerbs` list: `DELETE`, `DROP TABLE`, `ALTER`, `CALL` and so on.
+- When `trustedLibraries` is set, a write to a library outside it.
+
+So an allowance on `qsys.write` covers member writes and creates, compiles and similar work, and one on `cl.run` covers commands such as `CRTBNDRPG` or `CHGDTAARA`, but not `DLTLIB`.
+
+> **Warning** The allowance is still broad: every later operation of that kind on the connection runs without a prompt. Tick it only for work you would approve one call at a time anyway.
 
 Each prompt also carries `_meta` keys (`mcp-for-i/operation`, `mcp-for-i/tool`, `mcp-for-i/connection`, `mcp-for-i/libraries`, `mcp-for-i/critical`, `mcp-for-i/reason`), so a client can show or decide it without reading the text.
 
@@ -168,7 +183,8 @@ Many write tools have an `approve` argument. It is easy to misread, so exactly:
 - In `prompt` mode it is ignored. The agent cannot approve on your behalf.
 - In `host` mode it is ignored.
 - In `agent` mode, `approve: true` is the approval for guarded operations, including the ones that otherwise always ask.
-- Under `read-only` and `power-user`, it is only needed for deleting a library, purging the audit log and deleting journal receivers.
+- Under `power-user`, it is only needed for deleting a library, purging the audit log and deleting journal receivers.
+- Under `read-only` it changes nothing: those three are refused.
 - It never overrides `read-only`, `readOnlyMode`, the allow and deny lists, or the built-in guards.
 - The audit record stores whether it was passed (`approve`).
 
@@ -215,16 +231,18 @@ Assume the connection's user profile has the authority, and no allow or deny lis
 |---|---|---|---|---|
 | Read member `MYLIB/QRPGLESRC(ORDERS)` with [ibmi.qsys.members.read](tool:ibmi.qsys.members.read) | Runs | Runs | Runs | Runs |
 | Write member `APPLIB/QRPGLESRC(ORDERS)` with [ibmi.qsys.members.write](tool:ibmi.qsys.members.write) | Refused | Asks (`qsys.write`) | Runs; asks if `trustedLibraries` is set and lacks `APPLIB` | Runs |
-| Run `DLTLIB LIB(APPLIB)` with [ibmi.cl.run](tool:ibmi.cl.run) | Refused | Asks (`cl.run`) | Asks, every time (`DLT*`) | Runs |
+| Run `DLTLIB LIB(APPLIB)` with [ibmi.cl.run](tool:ibmi.cl.run) | Refused | Asks, every time (`cl.run`, no session allowance) | Asks, every time (`DLT*`) | Runs |
 | Delete library `APPLIB` with [ibmi.objects.delete](tool:ibmi.objects.delete) | Refused | Asks, every time; needs `confirmName` | Asks, every time; needs `confirmName` | Needs `approve: true` and `confirmName` |
 | Run `UPDATE APPLIB.ORDERS SET ...` with [ibmi.sql.execute](tool:ibmi.sql.execute) | Refused | Asks (`sql.write`) | Runs; asks if `APPLIB` is outside `trustedLibraries` or the table is unqualified | Runs |
 | The same `UPDATE` with [ibmi.sql.query](tool:ibmi.sql.query) | Refused: not read-only SQL | Refused | Refused | Refused |
 | Delete IFS directory `/home/DEVUSER/project/build` with [ibmi.ifs.delete](tool:ibmi.ifs.delete) and `recursive: true` | Refused | Asks, every time | Asks, every time | Runs |
-| Delete `/home/DEVUSER` recursively | Refused | Refused (home directory), after the approval step | Refused, after the approval step | Refused |
-| Write `/home/DEVUSER/project/notes.txt` with [ibmi.ifs.write](tool:ibmi.ifs.write) | Refused | Runs without asking (`ifs.write` is not in the default list) | Runs | Runs |
+| Delete `/home/DEVUSER` recursively | Refused | Refused (home directory), before anyone is asked | Refused, before anyone is asked | Refused |
+| Write `/home/DEVUSER/project/notes.txt` with [ibmi.ifs.write](tool:ibmi.ifs.write) | Refused | Asks (`ifs.write`) | Runs | Runs |
 | Run a `qsh` command | Refused | Asks, every time | Asks, every time | Runs; refused if `allowCommands` is set |
+| Purge the audit log with [ibmi.audit.purge](tool:ibmi.audit.purge) | Refused | Asks, every time | Asks, every time | Needs `approve: true` |
+| Hold a job with [ibmi.jobs.hold](tool:ibmi.jobs.hold) | Refused | Asks (`qsys.write`) | Runs | Runs |
 
-The lists change the picture on any profile: `denyCommands: ["DLTLIB"]` refuses the `DLTLIB` rows, `denyLibraries: ["APPLIB"]` refuses every row that names `APPLIB`, reads included.
+The lists change the picture on any profile: `denyCommands: ["DLTLIB"]` refuses the `DLTLIB` rows (the library delete with `ibmi.objects.delete` too), `denyCommands: ["HLDJOB"]` refuses the job hold, `denyLibraries: ["APPLIB"]` refuses every row that names `APPLIB`, reads included.
 
 ## Secrets
 
@@ -232,7 +250,7 @@ The lists change the picture on any profile: `denyCommands: ["DLTLIB"]` refuses 
 - **Keychain.** Passwords are stored in the operating system's keychain: Windows Credential Manager, macOS Keychain or Linux Secret Service. They are never written to `config.json`. If no keychain works, the default `auto` mode keeps the password in memory for the current process only, and the web UI warns you. `MCP_FOR_I_CREDENTIAL_STORE=keychain` makes a missing keychain an error instead; `session` forces memory-only storage. Under WSL the keychain is the Linux Secret Service of the distribution, not Windows Credential Manager.
 - **5250 sign-on** uses the stored password (`signOn`, or `useStoredPassword`); the agent never sees it.
 - **Redaction.** Before arguments and errors reach the log or the audit record, values under keys containing `password`, `passwd`, `pwd`, `secret`, `token`, `apikey`, `privatekey`, `passphrase`, `authorization`, `signingkey` or `credential` are replaced with `***REDACTED***`. Inside text, CL parameters such as `PASSWORD(...)`, `PWD(...)` and `NEWPWD(...)`, SQL `PASSWORD '...'` and `USING '...'`, `--password=...` flags, `key=value` pairs and `Bearer` tokens are redacted too. Text typed into a hidden 5250 field is redacted. Redaction is pattern based: do not rely on it for a secret in an unusual form.
-- The compliance report's `signingKey` can be passed as an argument, but it is better set as `MCP_FOR_I_EVIDENCE_SIGNING_KEY` in the server's environment.
+- The compliance report's signing key belongs in `MCP_FOR_I_EVIDENCE_SIGNING_KEY`, in the server's environment. A key passed as the `signingKey` argument is seen by the agent and its client, even though it is redacted in the log.
 
 ## Host keys and certificates
 
@@ -241,7 +259,7 @@ The first time mcp-for-i connects to a host, it stores the SSH host key fingerpr
 ## Checklist: a production system the agent can only read
 
 1. **Use a dedicated user profile** for the connection: no `*ALLOBJ`, no `*SECADM`, `*USE` authority only to what the agent should see. This is the limit that holds even if everything else is misconfigured.
-2. **Set the policy to `read-only`** and **turn on `readOnlyMode`**, in the web UI or in `config.json`:
+2. **Set the policy to `read-only`** (in the web UI or in `config.json`) and **turn on `readOnlyMode`** (in `config.json`):
 
    ```json
    "settings": { "readOnlyMode": true },
@@ -257,4 +275,4 @@ The first time mcp-for-i connects to a host, it stores the SSH host key fingerpr
 5. **Check the host key** fingerprint on the first connection.
 6. **Confirm the profile**: [ibmi.session.status](tool:ibmi.session.status) shows `policy`. Ask the agent to write a test member to `QTEMP`; it should be refused with `Blocked by policy (read-only)` or `Connection is in read-only mode`.
 7. **Keep the audit log on** (do not set `MCP_FOR_I_AUDIT_ENABLED=0`), run [ibmi.audit.verify](tool:ibmi.audit.verify) now and then, and export it to separate storage. See [Audit trail](guide:audit-trail).
-8. **Know what is still possible**: local exports and reports, an audit purge with `approve: true`, and SQL functions that change data inside a `SELECT`. If that last one matters, rely on the user profile's authority.
+8. **Know what is still possible**: local exports and reports, and SQL functions that change data inside a `SELECT`. If that last one matters, rely on the user profile's authority.

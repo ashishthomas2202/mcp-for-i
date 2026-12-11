@@ -15,6 +15,10 @@ Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, `idempote
 - `ibmi.connections.update`
 - `ibmi.connections.delete`
 
+### Connection Notes
+- `ibmi.connections.delete` returns an error when the connection does not exist.
+- `privateKeyPath` may start with `~` for your home folder.
+
 ## QSYS / Members
 - `ibmi.qsys.libraries.list`
 - `ibmi.qsys.objects.list`
@@ -33,6 +37,8 @@ Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, `idempote
 - Existing `members.list` calls keep the legacy array response. Set `responseFormat: "page"`, provide a filter, or provide paging arguments to receive a bounded structured page.
 - Existing `members.read` calls keep the legacy text response. Set `responseFormat: "structured"` or request ranges, context, metadata, or a version check to receive the structured snapshot envelope.
 - `members.write` supports optional optimistic-concurrency checks through `expectedVersion` and `expectedSha256`.
+- Member write, create, rename and delete and `sourcefiles.create` refuse IBM system libraries (`QSYS*`, `QUSRSYS`, `QRECOVERY`, `QSPL`, `QRPLOBJ`, `QHLPSYS`, `QDOC`, `QSRV`, the `SYS*` SQL catalogue libraries, `#*`). `libraries.create` refuses names reserved for the system: every name starting with `Q` or `#`, and the SQL catalogue libraries.
+- `members.list` `changedSince` is an instant; it is compared with the member's change time in the system's own clock time.
 - `members.read` uses a job-local alias for source-date reads and a complete `CPYTOSTMF` fallback if the SQL path is unavailable.
 - Both read paths normalize content the same way before hashing (LF line endings, trailing blanks trimmed from every line), so `sha256` and `version` do not change when a read falls back from SQL to `CPYTOSTMF`.
 - Cached snapshots are only served after a cheap re-check of the member's `LAST_SOURCE_UPDATE_TIMESTAMP` and row count, so edits made outside this server are seen immediately. Cache hits report `cacheStatus: "hit"` and `validatedAt`.
@@ -51,12 +57,19 @@ Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, `idempote
 - `ibmi.ifs.upload`
 - `ibmi.ifs.download`
 
+### IFS Notes
+- `ibmi.ifs.list` on a path that does not exist, or cannot be read, is an error, not an empty list. Listing a file returns that one file with its own path.
+- `ibmi.ifs.write` asks the user first under the default guarded policy (`ifs.write` is in the default `requireApprovalFor`).
+- `ibmi.ifs.delete` checks the path before the person is asked, so a path that would be refused is refused without a prompt. It asks every time.
+
 ## Search
 - `ibmi.search.members`
 - `ibmi.search.ifs`
 - `ibmi.find.ifs`
 
-`ibmi.search.members` accepts either `term` or up to 20 `terms` in one remote request.
+`ibmi.search.members` accepts either `term` or up to 20 `terms` in one remote request. A `members` list of more than 1000 names works.
+
+`ibmi.search.ifs` and `ibmi.find.ifs` take `maxResults` (default 2000, at most 20000) and `timeoutMs` (default 60000, at most 600000). The output is cut on the IBM i; the result has `truncated: true` when there was more. Search a narrower path when that happens.
 
 - Terms are matched literally (`-F`) and sent over stdin (`-f -`), never through the shell.
 - `maxMatches` defaults to 100 (maximum 1,000). The limit is applied on the host while the grep runs (`-m` per member plus a bounded output pipe), not after downloading everything.
@@ -91,6 +104,8 @@ The documentation catalog is also exposed through MCP resources: `ibmi-docs://ca
 - `ibmi.actions.save`
 - `ibmi.actions.delete`
 
+A saved action wins over a built-in action of the same name. The action field `runOnProtected` is stored but not checked by the server.
+
 ## Library List
 - `ibmi.libl.get`
 - `ibmi.libl.set`
@@ -101,6 +116,8 @@ The documentation catalog is also exposed through MCP resources: `ibmi-docs://ca
 - `ibmi.libl.move`
 - `ibmi.libl.prune`
 - `ibmi.libl.runProfileCommand`
+
+When the connection has no saved library list, `ibmi.libl.add` and `ibmi.libl.remove` start from the job's real user library list, so adding one library does not replace the rest.
 
 ## Profiles
 - `ibmi.profiles.list`
@@ -120,7 +137,9 @@ The documentation catalog is also exposed through MCP resources: `ibmi-docs://ca
 
 ### Deploy Notes
 - `ibmi.deploy.compare` returns richer drift data: `onlyLocal`, `onlyRemote`, `identical`, `changed`, `unresolved`, and a `summary`.
-- `ibmi.deploy.sync` supports `overwrite`, `dryRun`, and `deleteExtraRemote`.
+- `ibmi.deploy.sync` supports `overwrite`, `dryRun`, and `deleteExtraRemote`. A `dryRun` changes nothing, so it does not ask for approval and is not refused on a read-only connection.
+- `ibmi.deploy.sync` and `ibmi.deploy.compare` skip `.git`, `.svn` and `.hg` folders on both sides: they are never uploaded, compared, or deleted as remote extras. A symbolic link in the local folder is followed only to a file inside that folder; a linked folder is not walked.
+- `ibmi.deploy.uploadDirectory` returns an error when any file failed, with the `uploaded` count and the `failed` list (`path`, `message`). It returns `OK` only when everything was uploaded.
 - `ibmi.deploy.sync` returns execution mapping (`planned`, `applied`, `errors`) for safer automation, plus a `summary` with `planned`, `uploaded`, `unchanged`, `skipped`, `deleted` and `failed` counts.
 - `ibmi.deploy.sync` takes `method`:
   - `all` (default): original behavior. Uploads files missing remotely; with `overwrite`, also files whose size differs or is unknown.
@@ -135,6 +154,8 @@ The documentation catalog is also exposed through MCP resources: `ibmi-docs://ca
 - `ibmi.filters.save`
 - `ibmi.filters.delete`
 
+Filters and their `protected` flag are stored for clients that show them. The server does not apply them to any tool call.
+
 ## IFS Shortcuts
 - `ibmi.ifs.shortcuts.list`
 - `ibmi.ifs.shortcuts.add`
@@ -145,6 +166,8 @@ The documentation catalog is also exposed through MCP resources: `ibmi-docs://ca
 - `ibmi.debug.startService`
 - `ibmi.debug.stopService`
 - `ibmi.debug.ready`
+
+`ibmi.debug.status` looks for a listener on the debug port, IPv4 or IPv6. There are no tools for stepping, breakpoints or variables (see [debugging](debugging.md)).
 
 ## SQL / CL
 - `ibmi.sql.query`
@@ -160,10 +183,10 @@ The documentation catalog is also exposed through MCP resources: `ibmi-docs://ca
 ### SQL / CL Notes
 - `ibmi.sql.query` supports cursor paging (`cursor`), `pageSize`, `maxRows`, `timeoutMs`, and optional `includeMetadata`.
 - `ibmi.sql.execute` asks the user before writes under the guarded policy and supports optional `timeoutMs`.
-- `ibmi.sql.execute` cuts its text into statements at semicolons. For one statement that holds semicolons of its own (`CREATE PROCEDURE`, `CREATE FUNCTION` or `CREATE TRIGGER` with a `BEGIN ... END` body, a compound statement) pass `single: true`: the text is sent to the database whole, without its comments and its own last semicolon. The policy checks read the text the same way with or without it. `single` needs the persistent SQL job (Mapepire); under QZDFMDB2 it is ignored.
+- `ibmi.sql.execute` cuts its text into statements at semicolons. For one statement that holds semicolons of its own (`CREATE PROCEDURE`, `CREATE FUNCTION` or `CREATE TRIGGER` with a `BEGIN ... END` body, a compound statement) pass `single: true`: the text is sent to the database whole, without its comments and its own last semicolon. The policy checks read the text the same way with or without it. `single` needs the persistent SQL job (Mapepire). Without it, `single: true` is refused when the text contains semicolons; text without any runs as usual.
 - `ibmi.sql.jobs.open` (`name`, and optionally `naming`, `libraries`, `isolation`, `autoCommit`) opens an SQL job beside the connection's own; `ibmi.sql.jobs.list` shows them and `ibmi.sql.jobs.close` ends one. Pass `job: "<name>"` to `ibmi.sql.query`, `ibmi.sql.execute` or `ibmi.sql.explain` to run there. The job has its own library list and QTEMP. With `autoCommit: false` its changes wait for `COMMIT` or `ROLLBACK`, and the files changed must be journaled.
 - `ibmi.sql.trace` (`level`: `OFF`, `ON`, `ERRORS` or `DATASTREAM`; optional `job`) sets what the SQL server traces of a job and returns the trace so far. Without `level` it only reads. A shared Mapepire service does not give out its trace.
-- `ibmi.cl.run` supports `ile`, `qsh`, or `pase` execution with optional `timeoutMs`.
+- `ibmi.cl.run` supports `ile`, `qsh`, or `pase` execution with optional `timeoutMs`. An ILE command that worked returns `messages` (`id`, `type`, `text`) from the job log when the connection uses its persistent SQL job. A `qsh` or `pase` command that runs past the time limit returns a result with the error text instead of failing the call; the command is not stopped on the system and may still be running.
 - Tool responses include structured envelopes (`structuredContent`) for machine-safe agent parsing.
 
 ## Diagnostics / Ops
@@ -208,7 +231,7 @@ All of these only read.
 
 ### `ibmi.jobs.find`
 
-Jobs in any state, newest first: active, on a job queue, or ended with output still on the system (`ibmi.jobs.list` shows active jobs only). Left to itself it lists the connection user's jobs. `userName`, `name` (may end in `*`), `state` (`*ALL`, `*ACTIVE`, `*JOBQ`, `*OUTQ`), `sinceHours`, `limit`. Each job has `state`, and where the system knows them `completion` (`NORMAL` / `ABNORMAL`), `endReason`, `jobQueue`, `submittedBy`; an active job also has `activeStatus` (`MSGW` = waiting on a message) and `function`. `userName: "*ALL"` needs a `name`.
+Jobs in any state, newest first: active, on a job queue, or ended with output still on the system (`ibmi.jobs.list` shows active jobs only unless `includeNotActive` is set). Left to itself it lists the connection user's jobs. `userName`, `name` (may end in `*`), `state` (`*ALL`, `*ACTIVE`, `*JOBQ`, `*OUTQ`), `sinceHours`, `limit`. Each job has `state`, and where the system knows them `completion` (`NORMAL` / `ABNORMAL`), `endReason`, `jobQueue`, `submittedBy`; an active job also has `activeStatus` (`MSGW` = waiting on a message) and `function`. `userName: "*ALL"` needs a `name`.
 
 ### `ibmi.jobs.log`
 
@@ -278,6 +301,14 @@ It does not check the user's authority to `STRDBG` or to the program. This versi
 - `ibmi.actions.run` now returns mapped execution status (`ok`, `status`) and parsed command diagnostics alongside raw command output.
 - Spool controls now support hold/release/delete and output-queue move operations for targeted spool entries.
 - Job and subsystem controls support both observability (`list`/`status`) and lifecycle actions (hold/release/end/start).
+- `ibmi.jobs.list` lists active jobs only. `includeNotActive: true` adds jobs waiting on a job queue and ended jobs that still have output; without `userName` those are the signed-on user's own.
+- `ibmi.jobs.hold` runs `HLDJOB JOB(...) SPLFILE(*YES|*NO)`. `holdSpooledFiles: true` also holds the job's spooled files. `holdOnJobQueue` is kept for older calls and does nothing: a job on a job queue is held there in any case.
+- `ibmi.subsystems.list` reads `QSYS2.SUBSYSTEM_INFO`. Each row has `subsystem`, `library`, `status`, `activeJobs`, `maximumActiveJobs`, `monitorJob` and `text`. Active subsystems only, unless `includeInactive: true`.
+- `ibmi.subsystems.status` returns `status`, `library`, `maximumActiveJobs`, `monitorJob` and `text` for the subsystem, plus `activeJobs` and its `jobs`.
+- `ibmi.spool.list` accepts a user together with a simple job name (not only a qualified `number/user/name`).
+- `ibmi.dataarea.write`: `startPosition` and `length` are for `*CHAR` data areas only. A `startPosition` of 1 with no `length` is not treated as a request for part of the value, so `*DEC` and `*LGL` writes work with it.
+- `ibmi.authority.object.get`: `objectType` has no default; left out, every object of that name in the library is returned. Each row carries `owner`, `primaryGroup` and `authorizationList`.
+- CL these tools build themselves (`HLDJOB`, `ENDJOB` ...) is checked against `denyCommands`, not against `allowCommands`.
 - Message queue tooling supports operational reads plus explicit send/reply workflows.
 - Lock and authority tools are useful preflight checks before risky writes.
 - Data queue and data area tooling covers common IBM i operational integration surfaces.
@@ -292,7 +323,8 @@ It does not check the user's authority to `STRDBG` or to the program. This versi
 - Tool calls are recorded in a tamper-evident local audit chain.
 - `ibmi.audit.verify` validates hash continuity and head hash state.
 - `ibmi.audit.export` supports `jsonl`, `json`, and `csv` output.
-- `ibmi.audit.purge` supports `dryRun`; destructive purge asks the user under guarded (other profiles: `approve=true`).
+- `ibmi.audit.purge` supports `dryRun`; destructive purge asks the user every time under guarded, is refused under the read-only profile, and needs `approve=true` under power-user.
+- `ibmi.audit.list` and `ibmi.audit.export`: a `since` that is not a date is an error.
 
 ## Journaling
 - `ibmi.journal.objects.list`
@@ -310,14 +342,16 @@ It does not check the user's authority to `STRDBG` or to the program. This versi
 ### Journaling Notes
 - `ibmi.journal.entries.query` supports advanced filters (`journalCode`, `entryType`, `userName`, `jobName`, `programName`) and normalizes key fields.
 - `ibmi.qaudjrn.events.query` targets `QSYS/QAUDJRN` for security/compliance event review.
-- `ibmi.journal.receivers.retention` supports `dryRun`; destructive cleanup asks the user under guarded (other profiles: `approve=true`).
+- `ibmi.journal.receivers.retention` supports `dryRun` (the default); the real delete asks the user once under guarded, is refused under the read-only profile, and needs `approve=true` under power-user. Only receivers that have been saved are deleted, unless `includeUnsaved: true`; the entries of an unsaved receiver are lost for good. The result has `includeUnsaved` and `skippedUnsaved`, and each candidate carries `saveTimestamp`. Each receiver's library is checked against `allowLibraries`/`denyLibraries`; a blocked receiver is reported and left.
+- `ibmi.journal.startIfs` runs `STRJRN OBJ(('<path>')) JRN('/QSYS.LIB/<LIB>.LIB/<JRN>.JRN')`, with `INHERIT(*YES)` for `*DIR` so objects created in the directory later are journaled too. `ibmi.journal.endIfs` runs `ENDJRN OBJ(('<path>'))`.
+- The CL the journal tools build (`STRJRNPF`, `ENDJRNPF`, `STRJRN`, `ENDJRN`, `DLTJRNRCV` ...) is checked against `denyCommands`, not against `allowCommands`.
 
 ## Compliance
 - `ibmi.compliance.report.generate`
 
 ### Compliance Notes
-- Generates preset compliance snapshots with audit-chain verification + QAUDJRN summaries.
-- Optional evidence-bundle signing writes `<outputPath>.sig` and `<outputPath>.sha256`.
+- Generates compliance snapshots with audit-chain verification + QAUDJRN summaries. `preset` only labels the report; every preset collects the same data.
+- Optional evidence-bundle signing writes `<outputPath>.sig` and `<outputPath>.sha256`. Set the key in the server environment variable `MCP_FOR_I_EVIDENCE_SIGNING_KEY`; a key passed as `signingKey` is seen by the agent.
 
 ## TN5250
 - `ibmi.tn5250.connect`
@@ -337,12 +371,12 @@ These tools drive a real 5250 display session over telnet (RFC 1205 / RFC 2877 /
 - **More than one session on a connection**: every 5250 tool takes an optional `session`. A connection's first session has no name. `connect` with `session: "new"` opens one more under the first free name (`2`, `3` ...), or pass a name of your own (up to 16 letters, digits, `-` or `_`) to open or reuse that one. The result's `session` is the name to pass to the other tools; without `session` a tool works in the first session. Each session is its own job on the system with its own live page; `sessionKey` (`CONNECTION#name`, or the connection's name for the first) is what the page's `s` parameter carries. A device name saved for the connection (`tn5250DeviceName`) is used by the first session only, since two sessions cannot sign on to one device. `disconnect` ends the one session named; `ibmi.disconnect` ends all of a connection's.
 - **readScreen** returns `text` (one string per row), `cursor`, `keyboardLocked`, `inputInhibited` (an error message is showing; `errorLine` has it), `readPending` and `fields`. Each field has an `id` such as `r6c53` (row 6, column 53), `index`, `row`, `col`, `length`, a `label` taken from the text to its left, `protected`, `hidden`, `modified`, `numeric` and `commandLine` (labelled `===>`). Hidden (non-display, password-style) fields never include their content, only `hasValue`, and their positions are blank in `text`.
 - **setField** fills a field locally by `fieldId` (id, 1-based index, or `"command"` for the command line) or by `row`/`col`. Nothing is sent until an AID key is pressed. `useStoredPassword: true` fills a hidden field with the connection's saved password (for example a re-sign-on prompt).
-- **sendKeys** types `text` at the cursor (optionally after moving it with `cursorRow`/`cursorCol`), then presses `keys`: local keys `Tab`, `BackTab` (`Shift+Tab`), `Home`, `End`, `Reset`, `EraseEOF`, `EraseInput`, `FieldExit`, `Field+`, `Field-`, `Dup`, `Insert` (toggles insert mode, shown as `insertMode`), `Delete`, `Up`, `Down`, `Left` (`Backspace`), `Right` and `NewLine`, and at most one host key, last: `Enter`, `F1`-`F24`, `PageUp`/`PageDown` (Roll Down/Up), `Clear`, `Help`, `Print`, `Attn`, `SysReq`. A local key can be repeated with `*N` (`Down*3`). As in IBM emulators, `Esc` (also `Escape`, `Attention`) is `Attn` and `Shift+Esc` (also `SysRq`) is `SysReq`. Attn runs the job's attention program (the "Esc menu"); if the host sends nothing back within 5 seconds (no attention program), the keyboard is unlocked again and the result has a `note`. `Field+`/`Field-` right-adjust numeric fields (Field- marks the value negative), `Field Exit` right-adjusts fields that ask for it, and `Dup` fills a Dup-enabled field with the DUP character (shown as `*`). After an AID key it waits up to `timeoutMs` for the host to unlock the keyboard and returns the new screen with `settled`. If an error message has inhibited input, `Reset` is pressed automatically (`autoReset: true`).
+- **sendKeys** types `text` at the cursor (optionally after moving it with `cursorRow`/`cursorCol`), then presses `keys`: local keys `Tab`, `BackTab` (`Shift+Tab`), `Home`, `End`, `Reset`, `EraseEOF`, `EraseInput`, `FieldExit`, `Field+`, `Field-`, `Dup`, `Insert` (toggles insert mode, shown as `insertMode`), `Delete`, `Up`, `Down`, `Left` (`Backspace`), `Right` and `NewLine`, and at most one host key, last: `Enter`, `F1`-`F24`, `PageUp`/`PageDown` (Roll Down/Up), `Clear`, `Help`, `Print`, `Attn`, `SysReq`. A local key can be repeated with `*N` (`Down*3`). As in IBM emulators, `Esc` (also `Escape`, `Attention`) is `Attn` and `Shift+Esc` (also `SysRq`) is `SysReq`. Attn runs the job's attention program (the "Esc menu"); if the host sends nothing back within 2 seconds (no attention program; `tn5250AttnWaitMs` changes the wait), the keyboard is unlocked again and the result has a `note`. `Field+`/`Field-` right-adjust numeric fields (Field- marks the value negative), `Field Exit` right-adjusts fields that ask for it, and `Dup` fills a Dup-enabled field with the DUP character (shown as `*`). After an AID key it waits up to `timeoutMs` for the host to unlock the keyboard and returns the new screen with `settled`. If an error message has inhibited input, `Reset` is pressed automatically (`autoReset: true`).
 - **click** works like an emulator mouse: it moves the cursor to `row`/`col`. A click on a function-key legend such as `F3=Exit` presses that key, and on `More...` presses PageDown (`hotspots: false` turns this off); `doubleClick: true` moves the cursor and presses Enter. Keys pressed by a click go through the same checks as sendKeys.
 - **waitFor** waits for `text` to appear on any row and/or for the keyboard to unlock (`keyboardUnlocked`, default true when no text is given). An input-inhibited error state also counts as unlocked, because the host is waiting for the operator.
-- **Live view**: as soon as a session opens, the MCP server serves a live 5250 page on `127.0.0.1` (port 3981, or the next free port; `tn5250LiveViewPort` sets it, `tn5250LiveView: false` turns it off). Every screen result carries `liveViewUrl`; the link holds a per-process token, so only someone with the link can open it. The page shows the session the agent drives and follows it live, and you can type and click in it like an emulator (Esc = Attn, Shift+Esc = SysReq, Ctrl alone = Reset, a click moves the cursor or presses a key legend, a double click presses Enter). While you type, the agent's setField, sendKeys and click calls are refused for a few seconds with a message asking it to wait and re-read the screen; `readScreen` then shows `personTyping: true` and `lastActor: "person"`. Your own keys skip the approval prompt but keep read-only mode, the read-only profile and deny lists. The control plane's Runtime tab lists the open sessions with an Open link. The screen scales to fill the space (fit to width or height), so the page embeds cleanly in a product at any size, including an iframe. The controls are optional: press the **Controls** button (top right), or add `view=screen` to the link, for a screen-only view that fills the whole area; `keys=0`, `header=0`, `hint=0` and `status=0` hide individual parts, and `chrome=full` forces everything on. The choice is remembered per browser, and a URL param always wins.
+- **Live view**: as soon as a session opens, the MCP server serves a live 5250 page on `127.0.0.1` (port 3981, or the next free port; `tn5250LiveViewPort` sets it, `tn5250LiveView: false` turns it off). Every screen result carries `liveViewUrl`; the link holds a per-process token, so only someone with the link can open it. The page shows the session the agent drives and follows it live, and you can type and click in it like an emulator (Esc = Attn, Shift+Esc = SysReq, Ctrl alone = Reset, a click moves the cursor or presses a key legend, a double click presses Enter). While you type, the agent's setField, sendKeys and click calls are refused for a few seconds with a message asking it to wait and re-read the screen; `readScreen` then shows `personTyping: true` and `lastActor: "person"`. Your own keys skip the approval prompt but keep read-only mode, the read-only profile and deny lists. The control plane's Overview tab lists the open sessions with an Open link. The screen scales to fill the space (fit to width or height), so the page embeds cleanly in a product at any size, including an iframe. The controls are optional: press the **Controls** button (top right), or add `view=screen` to the link, for a screen-only view that fills the whole area; `keys=0`, `header=0`, `hint=0` and `status=0` hide individual parts, and `chrome=full` forces everything on. The choice is remembered per browser, and a URL param always wins.
 - **In-chat screen (MCP Apps)**: clients that support MCP Apps (`io.modelcontextprotocol/ui`) draw the same screen inside the chat after any 5250 tool call; you can type and click there too, and its key presses go through the 5250 tools, so the approval prompts still apply. Clients without that support see the usual text result and can use `liveViewUrl`.
-- **snapshot** returns `plainText` plus the structured screen. **disconnect** closes the session; `ibmi.disconnect` and `ibmi.session.terminate` close it too.
+- **snapshot** returns `plainText` plus the structured screen. **disconnect** closes the session; `ibmi.disconnect` and `ibmi.session.terminate` close it too. After a disconnect the server ends the disconnected job the session left behind, except when the connection is read-only (`readOnlyMode` or the `read-only` profile) or `ENDJOB` is in `denyCommands`; the system then ends that job on its own.
 - **Write gate**: every AID key goes through the write gate. Read-only connections (`readOnlyMode` or the `read-only` policy) refuse all AID keys, including Enter and `signOn`, so they can only open and read the first screen. When a recognised command line (`===>`) holds text, pressing a data-sending AID key is checked as `cl.run` with that text (command policy, and approval under the default guarded policy); any other AID key is checked as `tn5250.sendKeys` (add it to `requireApprovalFor` to ask the user first).
 - Text typed into hidden fields is replaced by `***REDACTED***` in the server log and the audit record.
 - Supported: TN5250 negotiation (TERMINAL-TYPE, BINARY, EOR, NEW-ENVIRON with DEVNAME, KBDTYPE, CODEPAGE and CHARSET), TLS with certificate pinning, Write To Display (SOH, SBA, SF with field format words, IC/MC, RA, EA, TD), Clear Unit (and Alternate for 27x132), Clear Format Table, Write Error Code, Read Input Fields / Read MDT Fields / Read Immediate / Read Screen, Save/Restore Screen, Roll and the 5250 Query. Text uses one of the single-byte CCSIDs 37, 273, 277, 278, 280, 284, 285, 297, 500, 871, 1047 and 1140-1149; double-byte (DBCS) code pages are not supported. The audit record of each 5250 call keeps the screen's first line, so you can see where a session went. Windows, pull-down menus and other Write To Display Structured Field constructs are skipped (their text still shows where the host writes it as plain data); a warning is listed in `warnings`.
@@ -351,7 +385,7 @@ These tools drive a real 5250 display session over telnet (RFC 1205 / RFC 2877 /
 - `ibmi.objects.copy` - `CRTDUPOBJ` to `toLibrary` (default: same library) as `newObject` (default: same name); `data=true` adds `DATA(*YES)` for `*FILE`.
 - `ibmi.objects.move` - `MOVOBJ` to `toLibrary`.
 - `ibmi.objects.rename` - `RNMOBJ` to `newObject`.
-- `ibmi.objects.delete` - runs the delete command for the type (`DLTPGM`, `DLTSRVPGM`, `DLTF`, `DLTDTAARA`, ...). `objectType: "*LIB"` deletes the library named in `library` with `DLTLIB` and needs `confirmName` repeating the library name; under guarded the user confirms every library delete (other profiles: `approve=true`).
+- `ibmi.objects.delete` - runs the delete command for the type (`DLTPGM`, `DLTSRVPGM`, `DLTF`, `DLTDTAARA`, ...). `objectType: "*LIB"` deletes the library named in `library` with `DLTLIB` and needs `confirmName` repeating the library name; under guarded the user confirms every library delete, once per call; the read-only profile refuses it and power-user needs `approve=true`.
 - `ibmi.objects.changeDescription` - `CHGOBJD TEXT(...)`; an empty `text` sets `*BLANK`.
 - `ibmi.libraries.copy` - `CPYLIB FROMLIB TOLIB CRTLIB(*YES|*NO) DATA(*YES|*NO)`; `createLibrary` and `data` default to true; `timeoutMs` defaults to 10 minutes.
 - `ibmi.qsys.members.copy` - `CPYSRCF ... MBROPT(*REPLACE)` to `toLibrary`/`toSourceFile`/`toMember` (each defaults to the source value). Refuses an existing target member unless `replace=true`.
@@ -361,13 +395,13 @@ These tools drive a real 5250 display session over telnet (RFC 1205 / RFC 2877 /
 - `ibmi.ifs.move` - `mv`.
 
 ### Object, Member and IFS Operation Notes
-- All of these tools change the system: they are refused in read-only mode and by the read-only policy profile, and ask the user first when the guarded profile lists their operation (`qsys.write`; IFS tools use `ifs.write` or `qsys.write` for the destination, and `ibmi.ifs.move` also `ifs.delete`).
+- All of these tools change the system: they are refused in read-only mode and by the read-only policy profile, and ask the user first when the guarded profile lists their operation (`qsys.write`; IFS tools use `ifs.write` or `qsys.write` for the destination, and `ibmi.ifs.move` also `ifs.delete`). All three are in the default list. Deletes, renames and moves ask every time; an "allow for this session" answer does not cover them.
 - Supported object types: `*PGM`, `*SRVPGM`, `*MODULE`, `*FILE`, `*DTAARA`, `*DTAQ`, `*CMD`, `*MSGF`, `*MENU`, `*PNLGRP`, `*BNDDIR`, `*JOBD`, `*OUTQ`, `*USRSPC`, `*USRIDX`, `*USRQ`, `*SQLPKG`, `*QRYDFN`, `*JRN`, `*JRNRCV`, `*SBSD`, `*CLS`, `*TBL` (plus `*LIB` for delete).
 - Names are validated and uppercased; text is limited to 50 characters, quoted for CL, and may not contain control characters.
 - Objects in IBM system libraries (`QSYS*`, `QUSRSYS`, `QRECOVERY`, `QSPL`, `QRPLOBJ`, `QHLPSYS`, `QDOC`, `QSRV`, `SYSIBM`, `SYSIBMADM`, `SYSPROC`, `SYSTOOLS`, `SYSCAT`, `SYSFUN`, `SYSSTAT`, `#*`) are never changed, moved, deleted or copied into. Deleting a library and copying into a library (`CPYLIB` target) also refuse every `Q*` name, including `QGPL` and `QTEMP`.
 - The built CL command is checked against `allowCommands`/`denyCommands`, and every library involved against `allowLibraries`/`denyLibraries`. A failing command returns a tool error with the IBM i message.
 - Member copy and attribute changes drop the cached member snapshot for the affected member.
-- IFS copy/move check both paths against `allowPaths`/`denyPaths`. The destination (and the source of a move or recursive copy) gets the same guard as `ibmi.ifs.delete`: no root, top-level directory, `/QSYS.LIB/<lib>.LIB`, second-level `/QOpenSys` or `/QIBM` directory, IBM product directory, `..` or wildcards. The destination may not equal or sit inside the source. An existing destination is refused unless `overwrite=true`; an existing directory then receives the copied or moved entry inside it.
+- IFS copy/move check both paths against `allowPaths`/`denyPaths`. The destination (and the source of a move or recursive copy) gets the same guard as `ibmi.ifs.delete`: no root, top-level directory, `/QSYS.LIB/<lib>.LIB`, user home directory (`/home/<user>`), second-level `/QOpenSys` or `/QIBM` directory, IBM product directory, `..` or wildcards. The destination may not equal or sit inside the source. An existing destination is refused unless `overwrite=true`; an existing directory then receives the copied or moved entry inside it.
 
 ## Bulk Members
 - `ibmi.members.downloadAll`
@@ -517,7 +551,7 @@ Runs one CL command as a batch job and watches it.
 
 - It submits `SBMJOB CMD(<command>) JOB(<name>) INQMSGRPY(*DFT) LOG(4 00 *SECLVL)`, with `JOBD`, `JOBQ`, `INLLIBL` and `CURLIB` when given. `command` is one CL command without comments or double quotes (`/* */` and `"` are refused: either could close `CMD(` early). The job name always ends in random characters; `jobName` gives its first six. The submit itself is given 30 seconds. Every run leaves a `QPJOBLOG` spooled file.
 - With `INQMSGRPY(*DFT)` the system gives a question its default reply and the program carries on until the next look, one to five seconds later. This tool never replies to a message itself.
-- Policy: the command is held to `denyCommands` and `allowCommands` as if it were run directly, and the `SBMJOB` as it will run goes through the same approval as `ibmi.cl.run`, so an `allowCommands` list must name `SBMJOB` as well as the command. The libraries of `jobQueue` and `jobDescription` are held to `denyLibraries` and `allowLibraries`. Read-only connections are refused.
+- Policy: the command is held to `denyCommands` and `allowCommands` as if it were run directly, and the `SBMJOB` as it will run goes through the same approval as `ibmi.cl.run`, so an `allowCommands` list must name `SBMJOB` as well as the command. The libraries of `jobQueue` and `jobDescription`, every library in `libraryList` and the `currentLibrary` are held to `denyLibraries` and `allowLibraries`. Read-only connections are refused.
 - Nothing is submitted when the job services it needs do not answer (`not-available`), or when a job of that name and user entered the system in the same second (`not-started`).
 - The job taken for the new one is the job of this user and name that entered the system at or after the submit and, when the connection has a long-lived SQL job, was submitted by that job. When none or more than one fits, no job is adopted and none is ended (`not-found`). A job that runs under another user (a job description with its own `USER`) is therefore not found and not watched.
 - It looks at the job every one to five seconds until it ends. A look that fails is retried; after three failures in a row, or when looks still do not work once the time is up, the job is ended and the outcome is `watch-lost`. A look that is only slow (no answer in 15 seconds) is waited out until the time limit.

@@ -57,7 +57,7 @@
       "memberPrefix": "Only members whose name starts with this text. `%` and `_` are removed from the value.",
       "memberContains": "Only members whose name contains this text. `%` and `_` are removed from the value.",
       "sourceTypes": "Only members of these source types, for example `[\"RPGLE\", \"SQLRPGLE\"]`.",
-      "changedSince": "Only members whose source changed at or after this time (any date/time JavaScript can parse, for example `2026-11-01T00:00:00Z`). Compared with `LAST_SOURCE_UPDATE_TIMESTAMP`.",
+      "changedSince": "Only members whose source changed at or after this time (any date/time JavaScript can parse, for example `2026-11-01T00:00:00Z`). Compared with `LAST_SOURCE_UPDATE_TIMESTAMP` in the system's own clock time.",
       "limit": "Page size. Default 50, maximum 500.",
       "cursor": "The `nextCursor` value from the previous page, to get the next page.",
       "responseFormat": "`legacy-array` (the default when no filter or paging argument is given) or `page` to force the paged shape."
@@ -68,7 +68,7 @@
       "arguments": { "library": "MYLIB", "sourceFile": "QRPGLESRC", "memberPrefix": "ORD", "sourceTypes": ["RPGLE", "SQLRPGLE"], "limit": 20 },
       "result": "{\n  \"items\": [\n    { \"library\": \"MYLIB\", \"file\": \"QRPGLESRC\", \"name\": \"ORDERS\", \"extension\": \"SQLRPGLE\", \"text\": \"Order entry\", \"lines\": 1840, \"rowCount\": 1840, \"lastChanged\": \"2026-11-30 14:02:11.000000\", \"recordLength\": 100 }\n  ],\n  \"returned\": 1,\n  \"hasMore\": false,\n  \"observedAt\": \"2026-12-11T09:15:02.118Z\"\n}"
     },
-    "notes": ["`changedSince` is converted to a UTC timestamp before it is compared with the system's local change time, so allow for the time zone difference."],
+    "notes": ["`changedSince` is a point in time: it is converted to the system's clock time before the comparison, so you do not have to allow for the time zone yourself."],
     "related": ["ibmi.qsys.members.read", "ibmi.source.resolve", "ibmi.members.describe"]
   },
   "ibmi.qsys.members.read": {
@@ -104,7 +104,7 @@
   },
   "ibmi.qsys.members.write": {
     "summary": "Replace the whole text of a source member, optionally only if nobody changed it since you read it.",
-    "details": "The `content` becomes the member's complete text.\n\n- **Source dates on** (`enableSourceDates`, the default): the new text is compared with the text last read, line by line. Unchanged lines keep their old SRCDAT; new and changed lines get today's date. Sequence numbers are renumbered from 1 (in steps of 0.01 when the member has 10,000 lines or more). Lines longer than the record length are cut. The write runs as an SQL script with `RUNSQLSTM` that fills a QTEMP copy, clears the member with `CLRPFM` and inserts the new records.\n- If that fails, or source dates are off, the text is copied in with `CPYFRMSTMF ... MBROPT(*REPLACE)` (no source dates kept).\n\nVersion check: pass `expectedVersion` or `expectedSha256` from a structured read. The member is re-read just before the write; if it changed, nothing is written and a `VERSION_CONFLICT` error comes back. The check and the write are two separate steps, so a change made in the instant between them is not detected.\n\nApproval: refused in read-only mode and under the read-only policy. Under the default guarded policy it is checked as `qsys.write` and the person is asked to approve (they can allow it for the session). With `approvalMode: \"agent\"` the agent must pass `approve: true` instead; with `\"host\"` the client approves it unless the library is outside `trustedLibraries`.",
+    "details": "The `content` becomes the member's complete text.\n\n- **Source dates on** (`enableSourceDates`, the default): the new text is compared with the text last read, line by line. Unchanged lines keep their old SRCDAT; new and changed lines get today's date. Sequence numbers are renumbered from 1 (in steps of 0.01 when the member has 10,000 lines or more). Lines longer than the record length are cut. The write runs as an SQL script with `RUNSQLSTM` that fills a QTEMP copy, clears the member with `CLRPFM` and inserts the new records.\n- If that fails, or source dates are off, the text is copied in with `CPYFRMSTMF ... MBROPT(*REPLACE)` (no source dates kept).\n\nVersion check: pass `expectedVersion` or `expectedSha256` from a structured read. The member is re-read just before the write; if it changed, nothing is written and a `VERSION_CONFLICT` error comes back. The check and the write are two separate steps, so a change made in the instant between them is not detected.\n\nIBM system libraries (`QSYS*`, `QUSRSYS`, `SYSIBM` and similar, `#*`) are refused.\n\nApproval: refused in read-only mode and under the read-only policy. Under the default guarded policy it is checked as `qsys.write` and the person is asked to approve (they can allow it for the session). With `approvalMode: \"agent\"` the agent must pass `approve: true` instead; with `\"host\"` the client approves it unless the library is outside `trustedLibraries`.",
     "params": {
       "connectionName": "Saved connection name. Default: the active connection.",
       "library": "Library. Required.",
@@ -131,7 +131,7 @@
   },
   "ibmi.qsys.members.create": {
     "summary": "Add a new, empty member to a source file.",
-    "details": "Runs `ADDPFM FILE(library/sourceFile) MBR(member) SRCTYPE(srctype)` through QShell. Fails if the member already exists.\n\nApproval: refused in read-only mode and under the read-only policy; checked as `qsys.write` (asks the person under the default guarded policy).",
+    "details": "Runs `ADDPFM FILE(library/sourceFile) MBR(member) SRCTYPE(srctype)` through QShell. Fails if the member already exists.\n\nIBM system libraries (`QSYS*`, `QUSRSYS`, `SYSIBM` and similar, `#*`) are refused.\n\nApproval: refused in read-only mode and under the read-only policy; checked as `qsys.write` (asks the person under the default guarded policy).",
     "params": {
       "library": "Library. Required.",
       "sourceFile": "Source file. Required.",
@@ -150,7 +150,7 @@
   },
   "ibmi.qsys.members.rename": {
     "summary": "Rename a source member.",
-    "details": "Runs `RNMM FILE(library/sourceFile) MBR(member) NEWMBR(newMember)` through QShell.\n\nApproval: refused in read-only mode and under the read-only policy. Checked as `members.rename` (`qsys.write` for the policy lists): under the default guarded policy the person is asked. In host approval mode it is in the default `alwaysConfirm` list, so the person is asked every time.",
+    "details": "Runs `RNMM FILE(library/sourceFile) MBR(member) NEWMBR(newMember)` through QShell.\n\nIBM system libraries (`QSYS*`, `QUSRSYS`, `SYSIBM` and similar, `#*`) are refused.\n\nApproval: refused in read-only mode and under the read-only policy. Checked as `members.rename` (`qsys.write` for the policy lists): under the default guarded policy the person is asked every time, because an earlier \"allow for this session\" does not cover it. In host approval mode it is in the default `alwaysConfirm` list, so the person is asked there too.",
     "params": {
       "library": "Library. Required.",
       "sourceFile": "Source file. Required.",
@@ -170,7 +170,7 @@
   },
   "ibmi.qsys.members.delete": {
     "summary": "Remove a member from a source file.",
-    "details": "Runs `RMVM FILE(library/sourceFile) MBR(member)` through QShell. The member's text is gone afterwards; there is no undo.\n\nApproval: refused in read-only mode and under the read-only policy. Checked as `members.delete` (`qsys.write` for the policy lists): under the default guarded policy the person is asked. In host approval mode it is in the default `alwaysConfirm` list, so the person is asked every time.",
+    "details": "Runs `RMVM FILE(library/sourceFile) MBR(member)` through QShell. The member's text is gone afterwards; there is no undo.\n\nIBM system libraries (`QSYS*`, `QUSRSYS`, `SYSIBM` and similar, `#*`) are refused.\n\nApproval: refused in read-only mode and under the read-only policy. Checked as `members.delete` (`qsys.write` for the policy lists): under the default guarded policy the person is asked every time, because an earlier \"allow for this session\" does not cover it. In host approval mode it is in the default `alwaysConfirm` list, so the person is asked there too.",
     "params": {
       "library": "Library. Required.",
       "sourceFile": "Source file. Required.",
@@ -189,7 +189,7 @@
   },
   "ibmi.qsys.sourcefiles.create": {
     "summary": "Create a source physical file.",
-    "details": "Runs `CRTSRCPF FILE(library/sourceFile) RCDLEN(rcdlen)` through QShell. The record length includes the 12 bytes of sequence number and date, so the default 112 leaves 100 characters of source per line.\n\nApproval: refused in read-only mode and under the read-only policy; checked as `qsys.write` (asks the person under the default guarded policy).",
+    "details": "Runs `CRTSRCPF FILE(library/sourceFile) RCDLEN(rcdlen)` through QShell. The record length includes the 12 bytes of sequence number and date, so the default 112 leaves 100 characters of source per line.\n\nIBM system libraries (`QSYS*`, `QUSRSYS`, `SYSIBM` and similar, `#*`) are refused.\n\nApproval: refused in read-only mode and under the read-only policy; checked as `qsys.write` (asks the person under the default guarded policy).",
     "params": {
       "library": "Library to create the file in. Required.",
       "sourceFile": "New source file name, for example `QRPGLESRC`. Required.",
@@ -207,7 +207,7 @@
   },
   "ibmi.qsys.libraries.create": {
     "summary": "Create a library.",
-    "details": "Runs `CRTLIB LIB(library)` through QShell with the system defaults for every other parameter.\n\nApproval: refused in read-only mode and under the read-only policy; checked as `qsys.write` (asks the person under the default guarded policy).",
+    "details": "Runs `CRTLIB LIB(library)` through QShell with the system defaults for every other parameter.\n\nNames reserved for system libraries are refused: every name starting with `Q` or `#`, and the SQL catalogue libraries (`SYSIBM`, `SYSIBMADM`, `SYSPROC`, `SYSTOOLS`, `SYSCAT`, `SYSFUN`, `SYSSTAT`).\n\nApproval: refused in read-only mode and under the read-only policy; checked as `qsys.write` (asks the person under the default guarded policy).",
     "params": {
       "library": "New library name. Required.",
       "approve": "Only used when the connection's approvalMode is `agent`: set true to approve. Ignored otherwise.",
@@ -289,7 +289,7 @@
       "sourceFile": "Source file to search. Required.",
       "term": "Text to find. Give `term` or `terms` (or both).",
       "terms": "Several texts to find in one pass, up to 20 in total with `term`. A line matching any of them is returned.",
-      "members": "Which members: a name, a generic name such as `ORD*`, or a list of names. Default `*` (all).",
+      "members": "Which members: a name, a generic name such as `ORD*`, or a list of names (more than 1,000 names work too). Default `*` (all).",
       "caseSensitive": "true: match case exactly. Default false.",
       "before": "Context lines before each match, 0 to 50. Default 0. Not available with pfgrep.",
       "after": "Context lines after each match, 0 to 50. Default 0.",
@@ -500,7 +500,7 @@
   },
   "ibmi.objects.move": {
     "summary": "Move an object to another library.",
-    "details": "Runs `MOVOBJ OBJ(library/object) OBJTYPE(objectType) TOLIB(toLibrary)`. Moving out of or into an IBM system library is refused. The command and both libraries are checked against the policy.\n\nApproval: refused in read-only mode and under the read-only policy. Checked as `objects.move` (`qsys.write` for the policy lists): under the default guarded policy the person is asked. In host approval mode it is in the default `alwaysConfirm` list, so the person is asked every time.",
+    "details": "Runs `MOVOBJ OBJ(library/object) OBJTYPE(objectType) TOLIB(toLibrary)`. Moving out of or into an IBM system library is refused. The command and both libraries are checked against the policy.\n\nApproval: refused in read-only mode and under the read-only policy. Checked as `objects.move` (`qsys.write` for the policy lists): under the default guarded policy the person is asked every time, because an earlier \"allow for this session\" does not cover it. In host approval mode it is in the default `alwaysConfirm` list, so the person is asked there too.",
     "params": {
       "library": "Library the object is in now. Required.",
       "object": "Object name. Required.",
@@ -518,7 +518,7 @@
   },
   "ibmi.objects.rename": {
     "summary": "Rename an object in its library.",
-    "details": "Runs `RNMOBJ OBJ(library/object) OBJTYPE(objectType) NEWOBJ(newObject)`. Objects in IBM system libraries are refused. The command and library are checked against the policy.\n\nApproval: refused in read-only mode and under the read-only policy. Checked as `objects.rename` (`qsys.write` for the policy lists): under the default guarded policy the person is asked. In host approval mode it is in the default `alwaysConfirm` list, so the person is asked every time.",
+    "details": "Runs `RNMOBJ OBJ(library/object) OBJTYPE(objectType) NEWOBJ(newObject)`. Objects in IBM system libraries are refused. The command and library are checked against the policy.\n\nApproval: refused in read-only mode and under the read-only policy. Checked as `objects.rename` (`qsys.write` for the policy lists): under the default guarded policy the person is asked every time, because an earlier \"allow for this session\" does not cover it. In host approval mode it is in the default `alwaysConfirm` list, so the person is asked there too.",
     "params": {
       "library": "Library. Required.",
       "object": "Current object name. Required.",
@@ -537,7 +537,7 @@
   },
   "ibmi.objects.delete": {
     "summary": "Delete an object, or a whole library, with the delete command for its type.",
-    "details": "For an object it runs the matching command: `DLTPGM`, `DLTSRVPGM`, `DLTMOD`, `DLTF`, `DLTDTAARA`, `DLTDTAQ`, `DLTCMD` and so on, as `CMD KEYWORD(library/object)`. Objects in IBM system libraries (`QSYS*`, `QUSRSYS`, `SYSIBM` and similar, `#*`) are refused.\n\nTo delete a whole library, set `objectType` to `*LIB`, put the library in `library`, leave `object` out and set `confirmName` to the library name. It runs `DLTLIB` with a 10-minute time limit. Every name starting with `Q` or `#`, and the IBM system libraries, is refused.\n\nApproval: refused in read-only mode and under the read-only policy. Checked as `objects.delete`, or `qsys.deleteLibrary` for a library (`qsys.write` for the policy lists). Under the default guarded policy the person is asked; a library delete also asks on its own, every time, with no session allowance. Under the power-user profile a library delete needs `approve: true`. In host approval mode both are in the default `alwaysConfirm` list.",
+    "details": "For an object it runs the matching command: `DLTPGM`, `DLTSRVPGM`, `DLTMOD`, `DLTF`, `DLTDTAARA`, `DLTDTAQ`, `DLTCMD` and so on, as `CMD KEYWORD(library/object)`. Objects in IBM system libraries (`QSYS*`, `QUSRSYS`, `SYSIBM` and similar, `#*`) are refused.\n\nTo delete a whole library, set `objectType` to `*LIB`, put the library in `library`, leave `object` out and set `confirmName` to the library name. It runs `DLTLIB` with a 10-minute time limit. Every name starting with `Q` or `#`, and the IBM system libraries, is refused.\n\nApproval: refused in read-only mode and under the read-only policy. Checked as `objects.delete`, or `qsys.deleteLibrary` for a library (`qsys.write` for the policy lists). Under the default guarded policy the person is asked every time, once per call: an earlier \"allow for this session\" does not cover a delete. Under the power-user profile a library delete needs `approve: true`. In host approval mode both are in the default `alwaysConfirm` list.",
     "params": {
       "library": "Library that holds the object, or the library to delete when `objectType` is `*LIB`. Required.",
       "object": "Object name. Not used when `objectType` is `*LIB`.",

@@ -6,7 +6,7 @@
   "tool": "ibmi.connections.add",
   "arguments": {
     "name": "DEV400",
-    "host": "dev400.myco.com",
+    "host": "dev400.example.com",
     "port": 22,
     "username": "DEVUSER",
     "policy": { "profile": "guarded" }

@@ -70,7 +70,7 @@ Changes made through the agent (`ibmi.connections.update`, library-list and prof
 | `host` | Host name or IP address. | required |
 | `port` | SSH port. | `22` |
 | `username` | IBM i user profile. | required |
-| `privateKeyPath` | Full path of an OpenSSH private key on this computer. No `~` expansion, no passphrase. | none (password sign-on) |
+| `privateKeyPath` | Path of an OpenSSH private key on this computer. A leading `~` is your home folder (`~/.ssh/id_ed25519`). No passphrase. | none (password sign-on) |
 | `keepaliveInterval` | Milliseconds between SSH keepalive packets. | off |
 | `readyTimeout` | Milliseconds allowed for the SSH sign-on. | 20000 |
 | `sshDebug` | `true` writes the SSH protocol trace to standard error. | `false` |
@@ -92,7 +92,7 @@ Each of these can be set globally in `settings` or per connection in `connection
 | `enableSourceDates` | Read members with SQL so sequence numbers and source dates are kept. | `true` |
 | `sourceReadMaxBytes` | Largest member a full read returns, in UTF-8 bytes. `0` turns the limit off. Larger members are read by line range. | `2000000` |
 | `sourceReadMaxLines` | Largest member a full read returns, in lines. `0` turns the limit off. | `50000` |
-| `objectFilters` | Saved object filters, managed with the `ibmi.filters.*` tools. | `[]` |
+| `objectFilters` | Saved object filters, managed with the `ibmi.filters.*` tools. They are stored for clients; the server does not apply them. | `[]` |
 | `ifsShortcuts` | Saved IFS paths, managed with the `ibmi.ifs.shortcuts.*` tools. | `[]` |
 
 ### SQL
@@ -114,8 +114,8 @@ In `auto` transport, the first SQL call waits up to 10 seconds for Mapepire to o
 | --- | --- | --- |
 | `readOnlyMode` | **Protected.** `true` refuses every operation that changes the system, whatever the policy says. | `false` |
 | `tempDir` | **Protected.** IFS folder for temporary files the server creates. | `/tmp` |
-| `tempLibrary` | **Protected.** Stored, currently not used by any tool. | `ILEDITOR` |
-| `autoClearTempData` | **Protected.** Stored, currently not used by any tool. | `true` |
+| `tempLibrary` | **Protected.** Stored, but not used by the server. | `ILEDITOR` |
+| `autoClearTempData` | **Protected.** Stored, but not used by the server. | `true` |
 
 ### Sessions
 
@@ -168,13 +168,13 @@ The `policy` object on a connection decides what is refused and what needs your 
 | --- | --- | --- |
 | `profile` | `read-only`: every change is refused. `guarded`: changes listed in `requireApprovalFor` ask you first. `power-user`: no approvals. | `guarded` |
 | `approvalMode` | `prompt`: ask through the MCP client (elicitation); the agent's `approve` is ignored. `agent`: accept `approve: true` from the agent. `host`: for clients that approve each tool call themselves; only critical operations ask. | `prompt` |
-| `requireApprovalFor` | Operations that ask under `guarded` (not used in `host` mode). | `["sql.write", "cl.run", "deploy.sync", "ifs.delete", "qsys.write"]` |
-| `denyCommands`, `allowCommands` | CL command names; trailing `*` for generic names. With `allowCommands` set, only those run and QSH or PASE commands are refused. | none |
+| `requireApprovalFor` | Operations that ask under `guarded` (not used in `host` mode). | `["sql.write", "cl.run", "deploy.sync", "ifs.delete", "ifs.write", "qsys.write"]` |
+| `denyCommands`, `allowCommands` | CL command names; trailing `*` for generic names. `denyCommands` also stops CL that a tool builds itself (for example `HLDJOB` from `ibmi.jobs.hold`). `allowCommands` concerns the CL the agent writes (`ibmi.cl.run`, actions): with it set, only those run and QSH or PASE commands are refused. | none |
 | `denyLibraries`, `allowLibraries` | Library names; trailing `*` allowed. Apply to every library a tool names. | none |
 | `denyPaths`, `allowPaths` | Absolute IFS paths; each covers everything below it. | none |
-| `alwaysConfirm` | `host` mode: operations that always ask. | deletes, ends, moves, renames, shell commands, `deploy.sync` and similar |
-| `confirmClCommands` | `host` mode: CL commands that ask; `!` marks exceptions. | `DLT*`, `CLR*`, `RMV*`, `RNM*`, `MOV*`, `END*`, `RST*`, authority and system commands, `RUNSQLSTM` |
-| `confirmSqlVerbs` | `host` mode: SQL statements that ask, by leading keywords. | `DELETE`, `TRUNCATE`, `DROP TABLE`, `ALTER`, `GRANT`, `REVOKE`, `CALL` and others |
+| `alwaysConfirm` | `host` mode: operations that always ask. In `prompt` mode: operations that "allow for this session" never covers. | deletes, ends, moves, renames, shell commands, `deploy.sync` and similar |
+| `confirmClCommands` | `host` mode: CL commands that ask; `!` marks exceptions. In `prompt` mode they ask every time. | `DLT*`, `CLR*`, `RMV*`, `RNM*`, `MOV*`, `END*`, `RST*`, authority and system commands, `RUNSQLSTM` |
+| `confirmSqlVerbs` | `host` mode: SQL statements that ask, by leading keywords. In `prompt` mode they ask every time. | `DELETE`, `TRUNCATE`, `DROP TABLE`, `ALTER`, `GRANT`, `REVOKE`, `CALL` and others |
 | `trustedLibraries` | `host` mode: writes outside these libraries ask. | none (no list: not checked) |
 
 Deny entries always win over allow entries. Matching ignores case.
@@ -207,12 +207,12 @@ Set these in the environment of the process that reads them: the MCP server (in 
 
 | Variable | What it does | Default |
 | --- | --- | --- |
-| `MCP_FOR_I_SESSION_IDLE_MS` | Idle timeout in milliseconds, used only when `sessionIdleMinutes` is not a positive number. | 1800000 |
-| `MCP_FOR_I_SESSION_PING_MS` | Health-check interval, used only when `sessionPingSeconds` is not set to a positive number. | 15000 |
-| `MCP_FOR_I_SESSION_RECONNECT_ATTEMPTS` | Reconnect attempts, used only when `sessionReconnectAttempts` is not set. | 2 |
+| `MCP_FOR_I_SESSION_IDLE_MS` | Idle timeout in milliseconds. Applies when `sessionIdleMinutes` is left at its default of 30. | 1800000 |
+| `MCP_FOR_I_SESSION_PING_MS` | Health-check interval in milliseconds. Applies when `sessionPingSeconds` is left at its default of 15. | 15000 |
+| `MCP_FOR_I_SESSION_RECONNECT_ATTEMPTS` | Reconnect attempts, 1 to 5. Applies when `sessionReconnectAttempts` is left at its default of 2. | 2 |
 | `MCP_FOR_I_SQL_CURSOR_TTL_MS` | How long an unfinished paged query result is kept. | 300000 |
 
-Because `config.json` always has session defaults in its global `settings`, the three session variables rarely take effect. Use the settings instead.
+A session setting you changed wins over its variable. A setting still at its default (30 minutes, 15 seconds, 2 attempts) gives way to the variable.
 
 ### Local files
 

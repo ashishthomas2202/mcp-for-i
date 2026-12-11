@@ -1,11 +1,12 @@
 {
   "ibmi.jobs.list": {
-    "summary": "List jobs on the system, active ones first, with optional filters for subsystem, user and status.",
-    "details": "Reads `QSYS2.ACTIVE_JOB_INFO` for active jobs, then adds rows from `QSYS2.JOB_INFO` that were not already listed, so a job on a job queue or one that has ended with output can appear too; its `status` says which. Each query reads at most five times `limit` rows (up to 5000) before the list is cut to `limit`.\n\nFilters are applied on the system: `subsystem` and `userName` must match exactly (case does not matter), `status` matches anywhere in the status text.\n\nOnly reads. Allowed under every policy, including read-only.",
+    "summary": "List the active jobs on the system, with optional filters for subsystem, user and status.",
+    "details": "Reads `QSYS2.ACTIVE_JOB_INFO` and returns active jobs only. With `includeNotActive: true` it then adds rows from `QSYS2.JOB_INFO` that were not already listed: jobs waiting on a job queue and jobs that have ended but still have output; `status` says which. Without `userName` the added rows are the signed-on user's own jobs. Each query reads at most five times `limit` rows (up to 5000) before the list is cut to `limit`. On a system where `ACTIVE_JOB_INFO` cannot be read, the active jobs come from `JOB_INFO` instead.\n\nFilters are applied on the system: `subsystem` and `userName` must match exactly (case does not matter), `status` matches anywhere in the status text.\n\nOnly reads. Allowed under every policy, including read-only.",
     "params": {
       "subsystem": "Only jobs in this subsystem, for example QBATCH. Exact name.",
       "userName": "Only jobs of this user. For active jobs this is the user the job runs under (AUTHORIZATION_NAME); for the other rows it is the job user.",
       "status": "Only jobs whose status contains this text, for example MSGW or RUN.",
+      "includeNotActive": "true also lists jobs on a job queue and ended jobs that still have output. Without `userName` these are the signed-on user's own. Default false.",
       "limit": "How many jobs at most. Default 200, from 1 to 5000.",
       "connectionName": "The saved connection to use. Left out, the active connection."
     },
@@ -134,10 +135,11 @@
 
   "ibmi.jobs.hold": {
     "summary": "Hold a job with HLDJOB.",
-    "details": "Runs `HLDJOB JOB(<jobName>) HOLD(*NO)`, or `HOLD(*JOBQ)` when `holdOnJobQueue` is true, through `QSYS2.QCMDEXC` in the connection's job, with a 45-second limit.\n\nApproval: under the default guarded policy this is the operation `qsys.write`. In `prompt` mode (the default) the person is asked first; in `agent` mode the call needs `approve: true`; in `host` mode it is routine and runs without a prompt. Under the `power-user` profile nobody is asked.\n\nRefused when the connection is read-only (`readOnlyMode`) or its policy profile is `read-only`.",
+    "details": "Runs `HLDJOB JOB(<jobName>) SPLFILE(*NO)`, or `SPLFILE(*YES)` when `holdSpooledFiles` is true, through `QSYS2.QCMDEXC` in the connection's job, with a 45-second limit. An active job stops running and a job on a job queue stays there, until it is released with ibmi.jobs.release. `HLDJOB` is checked against `denyCommands`, not against `allowCommands`.\n\nApproval: under the default guarded policy this is the operation `qsys.write`. In `prompt` mode (the default) the person is asked first; in `agent` mode the call needs `approve: true`; in `host` mode it is routine and runs without a prompt. Under the `power-user` profile nobody is asked.\n\nRefused when the connection is read-only (`readOnlyMode`) or its policy profile is `read-only`.",
     "params": {
       "jobName": "The job as number/user/name (123456/DEVUSER/NIGHTLY). Required.",
-      "holdOnJobQueue": "true sends HOLD(*JOBQ), false (default) HOLD(*NO).",
+      "holdSpooledFiles": "true also holds the job's spooled files (SPLFILE(*YES)). Default false (SPLFILE(*NO)).",
+      "holdOnJobQueue": "Does nothing. Kept so older calls still work: a job waiting on a job queue is held there in any case.",
       "connectionName": "The saved connection to use. Left out, the active connection.",
       "approve": "Only used when the connection's approvalMode is `agent`: set true to confirm. Ignored in `prompt` and `host` mode."
     },
@@ -145,10 +147,10 @@
     "example": {
       "ask": "Hold job 412877/DEVUSER/NIGHTLY.",
       "arguments": { "jobName": "412877/DEVUSER/NIGHTLY", "connectionName": "DEV400" },
-      "result": "{ \"ok\": true, \"command\": \"HLDJOB JOB(412877/DEVUSER/NIGHTLY) HOLD(*NO)\", \"code\": 0 }"
+      "result": "{ \"ok\": true, \"command\": \"HLDJOB JOB(412877/DEVUSER/NIGHTLY) SPLFILE(*NO)\", \"code\": 0 }"
     },
     "notes": [
-      "The HLDJOB command does not document a HOLD keyword on the releases we know of; if the call fails with a keyword error, run HLDJOB yourself with ibmi.cl.run."
+      "A held job stays held until it is released with ibmi.jobs.release or ended with ibmi.jobs.end."
     ],
     "related": ["ibmi.jobs.release", "ibmi.jobs.end", "ibmi.jobs.find"]
   },
@@ -172,7 +174,7 @@
 
   "ibmi.jobs.end": {
     "summary": "End a job with ENDJOB, controlled or immediately.",
-    "details": "Runs `ENDJOB JOB(<jobName>) OPTION(<option>) DELAY(<delaySeconds>)` through `QSYS2.QCMDEXC` in the connection's job, with a 45-second limit.\n\nApproval, under the default guarded policy:\n\n- `prompt` mode (the default): the person is asked first (operation `qsys.write`).\n- `agent` mode: the call needs `approve: true`.\n- `host` mode: ending a job is the operation `jobs.end`, which is in `alwaysConfirm` by default, so the person is asked every time. A job this server submitted itself (through `ibmi.jobs.runTest`, or an `SBMJOB` with `ibmi.cl.run`) is ended as `jobs.endOwn`, which is routine.\n- Under the `power-user` profile nobody is asked.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
+    "details": "Runs `ENDJOB JOB(<jobName>) OPTION(<option>) DELAY(<delaySeconds>)` through `QSYS2.QCMDEXC` in the connection's job, with a 45-second limit.\n\nApproval, under the default guarded policy:\n\n- `prompt` mode (the default): the person is asked every time (operation `qsys.write`). An earlier \"allow for this session\" does not cover ending a job.\n- `agent` mode: the call needs `approve: true`.\n- `host` mode: ending a job is the operation `jobs.end`, which is in `alwaysConfirm` by default, so the person is asked every time. A job this server submitted itself (through `ibmi.jobs.runTest`, or an `SBMJOB` with `ibmi.cl.run`) is ended as `jobs.endOwn`, which is routine.\n- Under the `power-user` profile nobody is asked.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
     "params": {
       "jobName": "The job as number/user/name (123456/DEVUSER/NIGHTLY). Required.",
       "option": "`*CNTRLD` (default) lets the job end its work within the delay; `*IMMED` ends it at once.",
@@ -242,7 +244,7 @@
     },
     "notes": [
       "Give userName or a qualified jobName whenever you can: without them the list scans every spooled file on the system.",
-      "With userName, give jobName qualified (number/user/name); a simple job name together with userName may find nothing."
+      "With userName, jobName can be qualified (number/user/name) or a simple job name; a simple name finds the files of every job of that name."
     ],
     "related": ["ibmi.spool.read", "ibmi.spool.hold", "ibmi.spool.move", "ibmi.spool.delete"]
   },
@@ -309,7 +311,7 @@
 
   "ibmi.spool.delete": {
     "summary": "Delete a spooled file with DLTSPLF.",
-    "details": "Runs `DLTSPLF FILE(<name>) JOB(<jobName>) SPLNBR(<number>)` through `QSYS2.QCMDEXC`, with a 45-second limit. A deleted spooled file cannot be brought back.\n\nApproval, under the default guarded policy: in `prompt` mode (the default) the person is asked first (operation `qsys.write`); in `agent` mode the call needs `approve: true`; in `host` mode this is `spool.delete`, which is in `alwaysConfirm` by default, so the person is asked every time. Under the `power-user` profile nobody is asked.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
+    "details": "Runs `DLTSPLF FILE(<name>) JOB(<jobName>) SPLNBR(<number>)` through `QSYS2.QCMDEXC`, with a 45-second limit. A deleted spooled file cannot be brought back.\n\nApproval, under the default guarded policy: in `prompt` mode (the default) the person is asked every time, because an earlier \"allow for this session\" does not cover it (operation `qsys.write`); in `agent` mode the call needs `approve: true`; in `host` mode this is `spool.delete`, which is in `alwaysConfirm` by default, so the person is asked every time. Under the `power-user` profile nobody is asked.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
     "params": {
       "jobName": "The job that made the spooled file, as number/user/name. Required.",
       "spooledFileName": "The spooled file name. Required.",
@@ -331,7 +333,7 @@
 
   "ibmi.spool.move": {
     "summary": "Move a spooled file to another output queue with CHGSPLFA.",
-    "details": "Runs `CHGSPLFA FILE(<name>) JOB(<jobName>) SPLNBR(<number>) OUTQ(<library>/<queue>)` through `QSYS2.QCMDEXC`, with a 45-second limit.\n\nApproval, under the default guarded policy: in `prompt` mode (the default) the person is asked first (operation `qsys.write`); in `agent` mode the call needs `approve: true`; in `host` mode this is `spool.move`, which is in `alwaysConfirm` by default, so the person is asked every time. Under the `power-user` profile nobody is asked. `outQueueLibrary` is checked against the connection's `denyLibraries` and `allowLibraries`.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
+    "details": "Runs `CHGSPLFA FILE(<name>) JOB(<jobName>) SPLNBR(<number>) OUTQ(<library>/<queue>)` through `QSYS2.QCMDEXC`, with a 45-second limit.\n\nApproval, under the default guarded policy: in `prompt` mode (the default) the person is asked every time, because an earlier \"allow for this session\" does not cover it (operation `qsys.write`); in `agent` mode the call needs `approve: true`; in `host` mode this is `spool.move`, which is in `alwaysConfirm` by default, so the person is asked every time. Under the `power-user` profile nobody is asked. `outQueueLibrary` is checked against the connection's `denyLibraries` and `allowLibraries`.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
     "params": {
       "jobName": "The job that made the spooled file, as number/user/name. Required.",
       "spooledFileName": "The spooled file name. Required.",
@@ -351,40 +353,41 @@
   },
 
   "ibmi.subsystems.list": {
-    "summary": "List the subsystems that have jobs, with a count of jobs in each.",
-    "details": "Built from the same job list as `ibmi.jobs.list` (up to 5000 jobs): the jobs are counted by subsystem and sorted by name. Jobs with no subsystem are counted as `UNKNOWN`. A subsystem that is active but has no jobs in that list does not appear, and the list is not read from the subsystem descriptions.\n\nOnly reads. Allowed under every policy, including read-only.",
+    "summary": "List subsystems with their status, library, active job count and job limit.",
+    "details": "Reads `QSYS2.SUBSYSTEM_INFO`, sorted by subsystem name. Only active subsystems are listed unless `includeInactive` is true. An active subsystem with no jobs is listed too.\n\nOn a release without `SUBSYSTEM_INFO` it counts the active jobs by subsystem instead: each row then has only `subsystem` and `activeJobs`, and a subsystem with no jobs does not appear.\n\nOnly reads. Allowed under every policy, including read-only.",
     "params": {
       "limit": "How many subsystems at most. Default 200, from 1 to 5000.",
+      "includeInactive": "true also lists subsystems that are not started. Default false.",
       "connectionName": "The saved connection to use. Left out, the active connection."
     },
-    "returns": "An array of `{ subsystem, activeJobs }`, sorted by subsystem name.",
+    "returns": "An array sorted by subsystem name. Each row has `subsystem`, `library` (of the subsystem description), `status` (such as `ACTIVE` or `INACTIVE`), `activeJobs`, `maximumActiveJobs` (null when there is no limit), `monitorJob` and `text`.",
     "example": {
       "ask": "Which subsystems are busy?",
       "arguments": { "connectionName": "DEV400" },
-      "result": "[\n  { \"subsystem\": \"QBATCH\", \"activeJobs\": 4 },\n  { \"subsystem\": \"QINTER\", \"activeJobs\": 12 },\n  { \"subsystem\": \"QUSRWRK\", \"activeJobs\": 57 }\n]"
+      "result": "[\n  { \"subsystem\": \"QBATCH\", \"library\": \"QSYS\", \"status\": \"ACTIVE\", \"activeJobs\": 4, \"maximumActiveJobs\": null, \"monitorJob\": \"401122/QSYS/QBATCH\", \"text\": \"Batch Subsystem\" },\n  { \"subsystem\": \"QINTER\", \"library\": \"QSYS\", \"status\": \"ACTIVE\", \"activeJobs\": 12, \"maximumActiveJobs\": null, \"monitorJob\": \"401120/QSYS/QINTER\", \"text\": \"Interactive Subsystem\" }\n]"
     },
     "notes": [
-      "The counts are of rows in the job list, which can include jobs that are not active; on a large system they stop at 5000 jobs."
+      "`activeJobs` is the system's own count for the subsystem, not a count of the rows another tool returned."
     ],
     "related": ["ibmi.subsystems.status", "ibmi.jobs.list"]
   },
 
   "ibmi.subsystems.status": {
-    "summary": "List the jobs in one subsystem.",
-    "details": "Runs the same job query as `ibmi.jobs.list` with the subsystem filter and returns the jobs found with their count.\n\nOnly reads. Allowed under every policy, including read-only.",
+    "summary": "Show one subsystem: whether it is active, its library, job limit and monitor job, and the jobs running in it.",
+    "details": "Reads the subsystem's row from `QSYS2.SUBSYSTEM_INFO`, and runs the same job query as `ibmi.jobs.list` (active jobs) with the subsystem filter.\n\nWhen `SUBSYSTEM_INFO` cannot be read or has no row for the name, `status` is `ACTIVE` if jobs were found and null otherwise, `activeJobs` is the number of jobs returned, and `library`, `maximumActiveJobs`, `monitorJob` and `text` are left out.\n\nOnly reads. Allowed under every policy, including read-only.",
     "params": {
       "subsystem": "The subsystem name, for example QBATCH. Required.",
       "limit": "How many jobs at most. Default 500, from 1 to 5000.",
       "connectionName": "The saved connection to use. Left out, the active connection."
     },
-    "returns": "`subsystem`, `activeJobs` (the number of jobs returned, so at most `limit`) and `jobs` (the same fields as ibmi.jobs.list).",
+    "returns": "`subsystem`, `status` (such as `ACTIVE` or `INACTIVE`), `library`, `maximumActiveJobs` (null when there is no limit), `monitorJob`, `text`, `activeJobs` (the system's count) and `jobs` (the same fields as ibmi.jobs.list, at most `limit`).",
     "example": {
       "ask": "What is running in QBATCH?",
       "arguments": { "subsystem": "QBATCH", "connectionName": "DEV400" },
-      "result": "{\n  \"subsystem\": \"QBATCH\", \"activeJobs\": 1,\n  \"jobs\": [ { \"source\": \"job\", \"jobName\": \"412877/DEVUSER/NIGHTLY\", \"subsystem\": \"QBATCH\", \"status\": \"RUN\", \"userName\": \"DEVUSER\", \"type\": \"BCH\" } ]\n}"
+      "result": "{\n  \"subsystem\": \"QBATCH\", \"status\": \"ACTIVE\", \"library\": \"QSYS\", \"maximumActiveJobs\": null,\n  \"monitorJob\": \"401122/QSYS/QBATCH\", \"text\": \"Batch Subsystem\", \"activeJobs\": 1,\n  \"jobs\": [ { \"source\": \"job\", \"jobName\": \"412877/DEVUSER/NIGHTLY\", \"subsystem\": \"QBATCH\", \"status\": \"RUN\", \"userName\": \"DEVUSER\", \"type\": \"BCH\" } ]\n}"
     },
     "notes": [
-      "It does not say whether the subsystem itself is active: a subsystem with no jobs and one that is not started both return zero jobs."
+      "A subsystem that is not started comes back with its own `status` and an empty `jobs` list, so it can be told apart from an active subsystem with no jobs."
     ],
     "related": ["ibmi.subsystems.list", "ibmi.jobs.list"]
   },
@@ -408,7 +411,7 @@
 
   "ibmi.subsystems.end": {
     "summary": "End a subsystem with ENDSBS, controlled or immediately.",
-    "details": "Runs `ENDSBS SBS(<subsystem>) OPTION(<option>) DELAY(<delaySeconds>)` through `QSYS2.QCMDEXC`, with a 45-second limit. Every job in the subsystem is ended with it.\n\nApproval, under the default guarded policy: in `prompt` mode (the default) the person is asked first (operation `qsys.write`); in `agent` mode the call needs `approve: true`; in `host` mode this is `subsystems.end`, which is in `alwaysConfirm` by default, so the person is asked every time. Under the `power-user` profile nobody is asked.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
+    "details": "Runs `ENDSBS SBS(<subsystem>) OPTION(<option>) DELAY(<delaySeconds>)` through `QSYS2.QCMDEXC`, with a 45-second limit. Every job in the subsystem is ended with it.\n\nApproval, under the default guarded policy: in `prompt` mode (the default) the person is asked every time, because an earlier \"allow for this session\" does not cover it (operation `qsys.write`); in `agent` mode the call needs `approve: true`; in `host` mode this is `subsystems.end`, which is in `alwaysConfirm` by default, so the person is asked every time. Under the `power-user` profile nobody is asked.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
     "params": {
       "subsystem": "The subsystem name, for example APPSBS. Required.",
       "option": "`*CNTRLD` (default) lets jobs end within the delay; `*IMMED` ends them at once.",
@@ -514,22 +517,22 @@
 
   "ibmi.authority.object.get": {
     "summary": "Show who has which authority to an object.",
-    "details": "Reads the `QSYS2.OBJECT_PRIVILEGES` view for the library and object, then keeps the rows of the given object type (rows that do not say a type are kept). The object type defaults to `*FILE`, so give it for any other kind of object.\n\nOnly reads. Allowed under every policy, including read-only.",
+    "details": "Reads the `QSYS2.OBJECT_PRIVILEGES` view for the library and object. With `objectType` only rows of that type are read. Without it, every object of that name in the library is returned, whatever its type.\n\nOnly reads. Allowed under every policy, including read-only.",
     "params": {
       "library": "Library of the object. Required.",
       "object": "The object name. Required.",
-      "objectType": "Object type, for example *PGM, *DTAARA or *DTAQ. Default *FILE.",
-      "limit": "How many rows to read at most, before the type filter. Default 500, from 1 to 5000.",
+      "objectType": "Object type, for example *FILE, *PGM or *DTAARA. Leave it out to get every object of that name in the library.",
+      "limit": "How many rows at most. Default 500, from 1 to 5000.",
       "connectionName": "The saved connection to use. Left out, the active connection."
     },
-    "returns": "An array of rows, each with `objectLibrary`, `objectName`, `objectType`, `grantee` (a user profile, a group or *PUBLIC), `authority` (for example *ALL, *CHANGE, *USE, *EXCLUDE or USER DEFINED), `grantor`, `inherited`, and `raw` with every column the view returned (owner, authorization list and the individual object and data authorities).",
+    "returns": "An array of rows, each with `objectLibrary`, `objectName`, `objectType`, `grantee` (a user profile, a group or *PUBLIC), `authority` (for example *ALL, *CHANGE, *USE, *EXCLUDE or USER DEFINED), `grantor`, the object's `owner`, `primaryGroup` and `authorizationList`, and `raw` with every column the view returned (including the individual object and data authorities).",
     "example": {
       "ask": "Who can use program APPLIB/ORDERS?",
       "arguments": { "library": "APPLIB", "object": "ORDERS", "objectType": "*PGM", "connectionName": "DEV400" },
       "result": "[\n  { \"source\": \"authority\", \"objectLibrary\": \"APPLIB\", \"objectName\": \"ORDERS\", \"objectType\": \"*PGM\", \"grantee\": \"*PUBLIC\", \"authority\": \"*USE\", \"raw\": { \"...\": \"...\" } },\n  { \"source\": \"authority\", \"objectLibrary\": \"APPLIB\", \"objectName\": \"ORDERS\", \"objectType\": \"*PGM\", \"grantee\": \"DEVUSER\", \"authority\": \"*ALL\", \"raw\": { \"...\": \"...\" } }\n]"
     },
     "notes": [
-      "An empty answer for a non-file object usually means objectType was left at its default *FILE.",
+      "Without objectType, a file and a program of the same name come back together; `objectType` on each row says which is which.",
       "To change authority, run GRTOBJAUT or RVKOBJAUT with ibmi.cl.run; there is no dedicated tool for it."
     ],
     "related": ["ibmi.locks.list"]
@@ -559,7 +562,7 @@
 
   "ibmi.dataqueue.receive": {
     "summary": "Look at the next entry on a data queue without removing it, or receive it and take it off the queue.",
-    "details": "With `remove` false (the default) it peeks: `QSYS2.RECEIVE_DATA_QUEUE` with `REMOVE => 'NO'`, or `QSYS2.DATA_QUEUE_ENTRIES` on a system without that. A peek never falls back to anything that removes the entry, and it needs no approval.\n\nWith `remove` true it calls `QSYS2.RECEIVE_DATA_QUEUE` with `REMOVE => 'YES'`: the entry is gone for any other program that would have read it. That is the operation `dataqueue.remove`. Under the default guarded policy: in `prompt` mode the person is asked first; in `agent` mode the call needs `approve: true`; in `host` mode it is in `alwaysConfirm` by default, so the person is asked every time. Under the `power-user` profile nobody is asked. Refused with remove when the connection is read-only or its policy profile is `read-only`.\n\nAt most one entry comes back per call.",
+    "details": "With `remove` false (the default) it peeks: `QSYS2.RECEIVE_DATA_QUEUE` with `REMOVE => 'NO'`, or `QSYS2.DATA_QUEUE_ENTRIES` on a system without that. A peek never falls back to anything that removes the entry, and it needs no approval.\n\nWith `remove` true it calls `QSYS2.RECEIVE_DATA_QUEUE` with `REMOVE => 'YES'`: the entry is gone for any other program that would have read it. That is the operation `dataqueue.remove`. Under the default guarded policy: in `prompt` mode the person is asked every time (an earlier \"allow for this session\" does not cover it); in `agent` mode the call needs `approve: true`; in `host` mode it is in `alwaysConfirm` by default, so the person is asked every time. Under the `power-user` profile nobody is asked. Refused with remove when the connection is read-only or its policy profile is `read-only`.\n\nAt most one entry comes back per call.",
     "params": {
       "library": "Library of the data queue. Required.",
       "queue": "The data queue name. Required.",
@@ -599,12 +602,12 @@
 
   "ibmi.dataarea.write": {
     "summary": "Change the value of a data area with CHGDTAARA.",
-    "details": "Reads the data area's type and length first, then builds `CHGDTAARA` to suit it:\n\n- `*CHAR`: `CHGDTAARA DTAARA(<lib>/<name> (<start> <length>)) VALUE('<value>')`, so only those positions change. Positions past the data area's length are refused.\n- `*DEC`: `VALUE(<number>)`. The value must be a number that fits the data area's digits and decimal positions; `startPosition` and `length` are refused.\n- `*LGL`: `VALUE('0')` or `VALUE('1')`. 1, true, on, *on and yes mean 1; 0, false, off, *off and no mean 0. `startPosition` and `length` are refused.\n\nWhen the type cannot be read, it is taken as *CHAR. The command runs through `QSYS2.QCMDEXC`, with a 45-second limit.\n\nApproval: under the default guarded policy this is `qsys.write`. In `prompt` mode (the default) the person is asked first; in `agent` mode the call needs `approve: true`; in `host` mode it is routine unless the connection has `trustedLibraries` and the library is not in it. Under the `power-user` profile nobody is asked. The library is checked against `denyLibraries` and `allowLibraries`.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
+    "details": "Reads the data area's type and length first, then builds `CHGDTAARA` to suit it:\n\n- `*CHAR`: `CHGDTAARA DTAARA(<lib>/<name> (<start> <length>)) VALUE('<value>')`, so only those positions change. Positions past the data area's length are refused.\n- `*DEC`: `VALUE(<number>)`. The value must be a number that fits the data area's digits and decimal positions; `length`, and a `startPosition` other than 1, are refused.\n- `*LGL`: `VALUE('0')` or `VALUE('1')`. 1, true, on, *on and yes mean 1; 0, false, off, *off and no mean 0. `length`, and a `startPosition` other than 1, are refused.\n\nWhen the type cannot be read, it is taken as *CHAR. The command runs through `QSYS2.QCMDEXC`, with a 45-second limit.\n\nApproval: under the default guarded policy this is `qsys.write`. In `prompt` mode (the default) the person is asked first; in `agent` mode the call needs `approve: true`; in `host` mode it is routine unless the connection has `trustedLibraries` and the library is not in it. Under the `power-user` profile nobody is asked. The library is checked against `denyLibraries` and `allowLibraries`.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
     "params": {
       "library": "Library of the data area. Required.",
       "dataArea": "The data area name. Required.",
       "value": "The new value, as text. Required.",
-      "startPosition": "*CHAR only: the first position to change, from 1 to 2000. Default 1. Leave it out for *DEC and *LGL.",
+      "startPosition": "*CHAR only: the first position to change, from 1 to 2000. Default 1. For *DEC and *LGL only 1, or leaving it out, is accepted.",
       "length": "*CHAR only: how many positions to change, from 1 to 2000. Default the length of value (at least 1). Leave it out for *DEC and *LGL.",
       "connectionName": "The saved connection to use. Left out, the active connection.",
       "approve": "Only used when the connection's approvalMode is `agent`: set true to confirm. Ignored in `prompt` and `host` mode."
@@ -617,7 +620,7 @@
     },
     "notes": [
       "For *CHAR, a value shorter than length is padded with blanks by the system over the positions given; leave length out to change exactly as many positions as the value has.",
-      "Sending startPosition for a *DEC or *LGL data area, even as 1, is refused."
+      "For *DEC and *LGL a startPosition of 1 without length is accepted, because some clients fill it in as a default. Any other startPosition, or a length, is refused."
     ],
     "related": ["ibmi.dataarea.read"]
   }

@@ -29,7 +29,8 @@ To put a whole local project on the system, see [Deploying a local project](guid
 
 [ibmi.ifs.list](tool:ibmi.ifs.list) runs `ls -la` on a directory and returns each entry's `type` (`directory` or `streamfile`), `name`, `path` and `size`. Hidden files are included. Two things to know:
 
-- A missing or unreadable directory gives an empty list, not an error. If an empty result is a surprise, ask the agent to check the path with [ibmi.ifs.stat](tool:ibmi.ifs.stat).
+- A path that does not exist, or cannot be read, is an error (`Cannot list <path>: ...`), not an empty list.
+- Given the path of a file, it returns that one file, with its own path.
 - Symbolic links show as `streamfile`, with `-> target` in the name.
 
 [ibmi.ifs.stat](tool:ibmi.ifs.stat) describes one object from `QSYS2.IFS_OBJECT_STATISTICS`: object type, CCSID, code page, owner, group, size and the created, accessed and changed dates. On a release without that service it falls back to `ls -ldL`, which has no CCSID, and says so in `warnings`.
@@ -70,7 +71,7 @@ Agent: ibmi.deploy.setCcsid { "remotePath": "/home/DEVUSER/project", "ccsid": "1
 
 [ibmi.ifs.mkdir](tool:ibmi.ifs.mkdir) runs `mkdir -p`, so parents are created and an existing directory is fine.
 
-Both use the policy operation `ifs.write`. A path under `/QSYS.LIB/` uses `qsys.write` instead, because it changes objects in a library.
+Both use the policy operation `ifs.write`, which is in the default `requireApprovalFor` list, so under the `guarded` profile you are asked first. A path under `/QSYS.LIB/` uses `qsys.write` instead, because it changes objects in a library.
 
 ## Uploading and downloading
 
@@ -103,7 +104,7 @@ A refused path gives an error such as `Local path refused (read): ... is outside
 
 ### The path guard
 
-Before a delete, a move (both paths), a recursive copy (both paths) or any copy destination, the path is checked. These are refused:
+Before a delete, a move (both paths), a recursive copy (both paths) or any copy destination, the path is checked. For [ibmi.ifs.delete](tool:ibmi.ifs.delete) the check comes before the approval prompt, so you are never asked about a delete that would be refused. These are refused:
 
 - an empty or relative path, or one with `..`, control characters or wildcards (`*`, `?`, `[`, `]`);
 - `/` and any top-level directory, such as `/home` or `/tmp`;
@@ -133,7 +134,7 @@ The connection's policy decides whether a change runs, asks you first, or is ref
 
 | Tool | Policy operation | Asks you first? |
 | --- | --- | --- |
-| `ibmi.ifs.write`, `ibmi.ifs.mkdir`, `ibmi.ifs.upload`, `ibmi.ifs.copy` | `ifs.write` | No |
+| `ibmi.ifs.write`, `ibmi.ifs.mkdir`, `ibmi.ifs.upload`, `ibmi.ifs.copy` | `ifs.write` | Yes |
 | The same tools with a path under `/QSYS.LIB/` | `qsys.write` | Yes |
 | `ibmi.ifs.move` | `ifs.write` and `ifs.delete` | Yes |
 | `ibmi.ifs.delete` | `ifs.delete` | Yes, every time |
@@ -163,6 +164,8 @@ You:   Is there a copybook with "custmast" in its name?
 Agent: ibmi.find.ifs { "path": "/home/DEVUSER/project", "term": "custmast" }
 ```
 
+Both stop at `maxResults` matching lines or file names (default 2000, at most 20000). The output is cut on the IBM i, and the result has `truncated: true` when there was more. Both give up after `timeoutMs` (default 60000, at most 600000).
+
 Both keep going past unreadable files and directories and return the messages in `warnings` (at most 50 lines), together with the command's `exitCode`. For `grep`, exit code 1 means nothing matched and 2 means something could not be read.
 
 > **Tip** `grep` compares bytes, so text in files tagged with an EBCDIC CCSID may not match a search typed in ASCII. To search source members rather than stream files, use [ibmi.search.members](tool:ibmi.search.members).
@@ -186,9 +189,9 @@ Agent: ibmi.ifs.shortcuts.add { "connectionName": "DEV400", "path": "/home/DEVUS
 | --- | --- |
 | `ibmi.ifs.read` | 1 MiB by default, 16 MiB at most (`maxBytes`). Larger files are refused. |
 | `ibmi.ifs.upload`, `ibmi.ifs.download` | No size limit. |
-| `ibmi.search.ifs`, `ibmi.find.ifs` | No cap on matches or results; at most 50 warning lines. |
+| `ibmi.search.ifs`, `ibmi.find.ifs` | `maxResults` matching lines or files: 2000 by default, 20000 at most. `timeoutMs`: 60000 by default, 600000 at most. At most 50 warning lines. |
 | `ibmi.ifs.list` | The whole directory listing. |
 
-None of these tools has a time limit of its own: each runs until its shell command or SFTP transfer finishes. A content search from a high-level directory such as `/home` can take a long time and return a very large result, so start from the narrowest directory you can.
+Apart from search and find, none of these tools has a time limit of its own: each runs until its shell command or SFTP transfer finishes. A content search from a high-level directory such as `/home` can take a long time, so start from the narrowest directory you can. When a search or find runs out of time the call fails and tells you to use a narrower path.
 
 Search and find need `grep` and `find` on the IBM i. The server looks for them in `/QOpenSys/pkgs/bin` first, then in `/usr/bin`, when it connects. If neither is there, the tool fails with a message saying which one must be installed.

@@ -135,7 +135,7 @@ A `CREATE PROCEDURE`, `CREATE FUNCTION` or `CREATE TRIGGER` with a `BEGIN ... EN
 }
 ```
 
-`single` needs the persistent SQL job. Under QZDFMDB2 it is ignored, and QZDFMDB2 cuts at the semicolons itself.
+`single` needs the persistent SQL job (Mapepire). Without it the text would be cut at its semicolons, so `single: true` with text that contains semicolons is refused with an error that says so, and nothing runs. A single statement without semicolons inside still runs under QZDFMDB2.
 
 ### What comes back
 
@@ -152,7 +152,7 @@ On failure the call returns an error with `type` (`sql_error`, `timeout`, `conne
 
 - On a read-only connection (`readOnlyMode`) and under the `read-only` policy it is refused.
 - CL inside the text (`@` lines and `QCMDEXC` with a literal command) is held to the connection's `denyCommands` and `allowCommands`. When either list is set, a `QCMDEXC` whose command is built at run time is refused, because it cannot be checked.
-- Under the `guarded` policy with approval mode `prompt` (the default), you are asked before it runs and can allow `sql.write` for the rest of the session. CL that starts a shell is always asked about.
+- Under the `guarded` policy with approval mode `prompt` (the default), you are asked before it runs and can allow `sql.write` for the rest of the session. That allowance does not cover statements that destroy (the `confirmSqlVerbs` list below: `DELETE`, `DROP TABLE`, `ALTER`, `CALL` and so on); those ask every time. CL that starts a shell is always asked about.
 - With approval mode `agent`, the agent must pass `approve: true`.
 - With approval mode `host`, your MCP client's own approval covers routine statements, and you are asked only for critical ones: the verbs in `confirmSqlVerbs` (by default `DELETE`, `TRUNCATE`, `DROP TABLE`, `DROP SCHEMA`, `DROP COLLECTION`, `ALTER`, `GRANT`, `REVOKE`, `CALL` and `RENAME`), `BEGIN`, `EXECUTE`, `PREPARE` and `DECLARE` statements, and writes outside `trustedLibraries` when that list is set.
 - Under `power-user` it runs without asking.
@@ -234,5 +234,5 @@ Limits and behaviour:
 
 - Every SQL call on a connection runs one at a time in the same job. A long statement holds up the next call until it finishes or times out.
 - Time limits are from 1 to 300 seconds per call (default 45).
-- `sqlTransport` and `mapepireMode` are connection settings, set in the web UI or `config.json`. An agent cannot change `mapepireMode` through the connection tools.
+- `sqlTransport` and `mapepireMode` are connection settings, set in `config.json`. An agent cannot change either of them through the connection tools.
 - See [Library list](guide:library-list) for how the library list is applied to the SQL job, [CL commands](guide:cl-commands) for running CL, and [Job logs](guide:job-logs) for reading what the job logged.

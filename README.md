@@ -139,6 +139,8 @@ The control plane intentionally stays narrow:
   - On Windows global installs, update still runs in a detached updater to avoid file-lock (`EBUSY`) errors during self-update.
 - `Update Skills`
   - Pulls or clones the configured skills repository and branch into the local `skills` directory.
+  - The npm package already includes the `skills` folder.
+  - In a git checkout the `skills` folder is part of the checkout, so `Update Skills` refuses to replace it. Update it with `git pull` in the checkout.
 
 For npm installs and manual upgrades, prefer standard npm commands such as `npm i -g mcp-for-i@latest`.
 
@@ -215,7 +217,8 @@ OTP is only needed when the npm account has two-factor authentication enabled fo
 - Credential-bearing direct tool arguments are blocked for connection creation/update flows.
 - Passwords are stored in keychain when available; failed or missing keychain access falls back to process-only session storage with a visible control-plane warning.
 - Control plane is local-first (`127.0.0.1` by default).
-- Guarded policy profile is the default for operational safety.
+- Guarded policy profile is the default for operational safety. By default it asks before SQL writes, CL commands, deploy syncs, IFS writes and deletes, and member and object changes (`requireApprovalFor`: `sql.write`, `cl.run`, `deploy.sync`, `ifs.delete`, `ifs.write`, `qsys.write`).
+- `denyCommands` also stops CL that a tool builds itself (for example `HLDJOB` from `ibmi.jobs.hold`). `allowCommands` only concerns CL the agent writes.
 - Tool schemas are strict (`additionalProperties: false`) with runtime argument validation, including nested connection/action/filter/profile payloads.
 - QSYS object names and source settings are validated before command execution to reduce interpolation and injection risk.
 
@@ -223,7 +226,7 @@ OTP is only needed when the npm account has two-factor authentication enabled fo
 
 Under the default `guarded` profile, each connection's `policy.approvalMode` decides how guarded operations are approved:
 
-- `"prompt"` (default): the MCP client asks the person (MCP elicitation) before each guarded operation. The agent's `approve` flag is ignored.
+- `"prompt"` (default): the MCP client asks the person (MCP elicitation) before each guarded operation. The agent's `approve` flag is ignored. The person can allow that kind of operation on that connection for the rest of the session, but this covers routine work only: deletes, ends, renames and moves, and CL or SQL that destroys (`DLTLIB`, `CLRPFM`, `DROP TABLE` ...), ask every time.
 - `"agent"`: `approve: true` from the agent is enough, for clients that cannot show prompts.
 - `"host"`: for MCP clients that run **their own approval layer** (they already approve each tool call, for example per chat). Routine guarded operations run without a prompt and without `approve`. Only critical operations still ask the person, every time, with an empty form (no "allow for this session" checkbox). A host that is told not to ask the person may accept an empty form by itself; a host that shows prompts shows it. Use it only with such a client: with any other client it removes the approval step for routine writes.
 
@@ -241,7 +244,7 @@ Example connection:
 ```json
 {
   "name": "DEV400",
-  "host": "dev400.myco.com",
+  "host": "dev400.example.com",
   "username": "DEVUSER",
   "policy": {
     "profile": "guarded",
@@ -268,7 +271,7 @@ Source-date reads use an ephemeral `QTEMP` alias in the same database job. If th
 
 ## 5250 Green Screen
 
-`ibmi.tn5250.*` gives the assistant a real 5250 session (a built-in TN5250 client, nothing to install on the IBM i). While a session is open the MCP server also serves a live view on `http://127.0.0.1:3981` (the link, with its token, is in every screen result and on the control plane's Runtime tab): you watch the screen the assistant is driving and can type and click in it yourself. Clients that support MCP Apps draw the same screen inside the chat. See [docs/tools.md](docs/tools.md#tn5250-notes).
+`ibmi.tn5250.*` gives the assistant a real 5250 session (a built-in TN5250 client, nothing to install on the IBM i). While a session is open the MCP server also serves a live view on `http://127.0.0.1:3981` (the link, with its token, is in every screen result and on the control plane's Overview tab): you watch the screen the assistant is driving and can type and click in it yourself. Clients that support MCP Apps draw the same screen inside the chat. See [docs/tools.md](docs/tools.md#tn5250-notes).
 
 ## IBM i Documentation
 

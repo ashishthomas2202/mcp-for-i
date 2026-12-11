@@ -86,7 +86,7 @@ Not checked: your authority to `STRDBG` and `STRSRVJOB`, and to the program itse
 
 ## Status, start and stop
 
-[ibmi.debug.status](tool:ibmi.debug.status) runs one query for a listener on the debug port and returns `running`, `port` and the `job` that holds it. It reads only.
+[ibmi.debug.status](tool:ibmi.debug.status) runs one query for a listener on the debug port, on IPv4 or IPv6, and returns `running`, `port` and the `job` that holds it. It reads only.
 
 [ibmi.debug.startService](tool:ibmi.debug.startService) submits the service's start script as a batch job:
 
