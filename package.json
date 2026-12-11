@@ -15,7 +15,10 @@
   "files": [
     "dist",
     "README.md",
-    "docs"
+    "docs",
+    "skills",
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "bin": {
     "mcp-for-i": "dist/index.js",

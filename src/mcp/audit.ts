@@ -179,6 +179,8 @@ export async function listAuditRecords(filter: ListAuditFilter = {}) {
   const parsed = await readAuditLog(paths.logPath);
   const sinceMs = filter.since ? Date.parse(filter.since) : Number.NaN;
   const hasSince = Number.isFinite(sinceMs);
+  // A date that cannot be read would otherwise return every record as if no filter was given.
+  if (filter.since && !hasSince) throw new Error(`Invalid since: ${filter.since}. Use a date and time such as 2025-01-31T08:00:00Z.`);
 
   const filtered = parsed.records.filter(entry => {
     if (filter.tool && entry.tool !== filter.tool) return false;

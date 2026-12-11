@@ -1620,6 +1620,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       return result(`Connection ${args.name} updated`);
     }
     case "ibmi.connections.delete": {
+      if (!(await ctx.store.getConnection(String(args?.name || "")))) throw new Error(`Connection ${args?.name} not found`);
       await ctx.disconnect(args.name);
       await connections.delete(args.name);
       return result(`Connection ${args.name} deleted`);

@@ -1,3 +1,4 @@
+import os from "os";
 import path from "path";
 import { rewriteSqlForQzdfmdb2 } from "./sqlParse.js";
 
@@ -162,6 +163,14 @@ export namespace Tools {
     } else {
       return Path.replace(/'|"|\$|&|\\| /g, matched => `\\`.concat(matched));
     }
+  }
+
+  /** A local path that starts with ~ is under the user's home folder, as a shell would read it. */
+  export function expandHome(localPath: string) {
+    const value = String(localPath || "");
+    if (value === "~") return os.homedir();
+    if (value.startsWith("~/") || value.startsWith("~\\")) return path.join(os.homedir(), value.slice(2));
+    return value;
   }
 
   export function shellQuote(value: string) {

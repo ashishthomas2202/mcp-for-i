@@ -121,7 +121,7 @@ export class IBMiClient {
         port: connection.port,
         username: connection.username,
         password: connection.password,
-        privateKey: connection.privateKeyPath ? await fs.readFile(connection.privateKeyPath, "utf8") : undefined,
+        privateKey: connection.privateKeyPath ? await fs.readFile(Tools.expandHome(connection.privateKeyPath), "utf8") : undefined,
         keepaliveInterval: connection.keepaliveInterval,
         readyTimeout: connection.readyTimeout,
         hostVerifier,

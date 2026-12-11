@@ -444,6 +444,8 @@ export class McpContext {
 
   private resolveSessionIdleMs(config: ConnectionConfig) {
     const minutes = Number(config.sessionIdleMinutes);
+    // A setting left at its default gives way to the environment variable; one a person changed wins.
+    if (process.env.MCP_FOR_I_SESSION_IDLE_MS && minutes === 30) return this.defaultSessionIdleMs;
     if (Number.isFinite(minutes) && minutes > 0) {
       return Math.floor(minutes * 60 * 1000);
     }
@@ -452,6 +454,7 @@ export class McpContext {
 
   private resolveSessionPingMs(config: ConnectionConfig) {
     const seconds = Number(config.sessionPingSeconds);
+    if (process.env.MCP_FOR_I_SESSION_PING_MS && seconds === 15) return this.defaultSessionPingMs;
     if (Number.isFinite(seconds) && seconds > 0) {
       return Math.floor(seconds * 1000);
     }
@@ -460,6 +463,7 @@ export class McpContext {
 
   private resolveReconnectAttempts(config: ConnectionConfig) {
     const attempts = Number(config.sessionReconnectAttempts);
+    if (process.env.MCP_FOR_I_SESSION_RECONNECT_ATTEMPTS && attempts === 2) return Math.max(1, Math.min(5, this.defaultReconnectAttempts));
     if (Number.isFinite(attempts) && attempts > 0) {
       return Math.max(1, Math.min(5, Math.floor(attempts)));
     }
