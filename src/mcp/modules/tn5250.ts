@@ -3,6 +3,7 @@ import type { ToolModule } from "./index.js";
 import { EventEmitter } from "events";
 import { clampNumber, enforceWritable, enforceWritableForPerson, getConnectionName, json } from "../tools.js";
 import { getPassword } from "../../security/credentialStore.js";
+import { checkClDenied } from "../policy.js";
 import { REDACTED } from "../../security/redact.js";
 import { Screen, Tn5250Client, Tn5250Field, TerminalType, aidForKey, checkTlsCertificate, hostKeyFor } from "../../ibmi/tn5250/index.js";
 import { SUPPORTED_CCSIDS } from "../../ibmi/tn5250/ebcdic.js";
@@ -727,6 +728,10 @@ async function endDisconnectedJob(ctx: McpContext, connectionName: string, devic
   try {
     const conn: any = await ctx.ensureActive(connectionName);
     if (!/^[A-Z#@$][A-Z0-9#@$_]{0,9}$/.test(device)) return undefined;
+    // Tidying up is still a change: a read-only connection or profile, or ENDJOB in denyCommands, leaves the job
+    // to the system, which ends disconnected jobs on its own (QDSCJOBITV).
+    const policy = ctx.getPolicy(connectionName);
+    if (conn.getConfig?.()?.readOnlyMode || policy.profile === "read-only" || checkClDenied(policy, "ENDJOB")) return undefined;
     for (let attempt = 0; attempt < 5; attempt++) {
       // Only a disconnected job of the signed-on user on that device.
       const rows: any[] = await conn.runSQL(

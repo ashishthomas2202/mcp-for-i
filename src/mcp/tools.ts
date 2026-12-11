@@ -532,13 +532,31 @@ export function getTools() {
     },
     {
       name: "ibmi.search.ifs",
-      description: "Search in IFS.",
-      inputSchema: { type: "object", properties: { path: { type: "string" }, term: { type: "string" } }, required: ["path", "term"] }
+      description: "Search the text of the stream files under an IFS folder (grep, not case sensitive). Returns the matching lines by file.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Absolute IFS folder (or file) to search under." },
+          term: { type: "string", description: "Text to look for, taken literally." },
+          maxResults: { type: "number", description: "Most matching lines to return. Default 2000, at most 20000. `truncated` says when there were more." },
+          timeoutMs: { type: "number", description: "How long to wait. Default 60000, at most 600000." }
+        },
+        required: ["path", "term"]
+      }
     },
     {
       name: "ibmi.find.ifs",
-      description: "Find files by name in IFS.",
-      inputSchema: { type: "object", properties: { path: { type: "string" }, term: { type: "string" } }, required: ["path", "term"] }
+      description: "Find stream files under an IFS folder whose name contains the term (not case sensitive).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Absolute IFS folder to look under." },
+          term: { type: "string", description: "Part of the file name." },
+          maxResults: { type: "number", description: "Most files to return. Default 2000, at most 20000. `truncated` says when there were more." },
+          timeoutMs: { type: "number", description: "How long to wait. Default 60000, at most 600000." }
+        },
+        required: ["path", "term"]
+      }
     },
     {
       name: "ibmi.actions.list",
@@ -1458,7 +1476,7 @@ export function getTools() {
           qaudLimit: { type: "number" },
           outputPath: { type: "string" },
           sign: { type: "boolean", default: false },
-          signingKey: { type: "string" },
+          signingKey: { type: "string", description: "Key for sign=true. Prefer the environment variable MCP_FOR_I_EVIDENCE_SIGNING_KEY on the server: a key passed here is seen by the agent and its client." },
           includeRaw: { type: "boolean", default: false },
           connectionName: { type: "string" }
         }
@@ -1808,7 +1826,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
     }
     case "ibmi.ifs.delete": {
       const conn = await ctx.ensureActive(args?.connectionName);
-      await enforceWritable(ctx, conn, "ifs.delete", args);
+      // A path that would be refused is refused before the person is asked.
       const deletePath = assertSafeIfsDeletePath(args.path);
       if (args.recursive) {
         // A recursive delete removes a whole tree, so it must be deep enough and confirmed.
@@ -1819,6 +1837,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
           throw new Error("ifs.delete refused: recursive deletes need confirmPath set to the exact path being deleted");
         }
       }
+      await enforceWritable(ctx, conn, "ifs.delete", args);
       const flag = args.recursive ? "-rf" : "-f";
       requireCommandSuccess(await conn.sendCommand({ command: `rm ${flag} ${Tools.escapePath(deletePath)}` }), "rm");
       return result("OK");
@@ -1922,12 +1941,22 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
     }
     case "ibmi.search.ifs": {
       const conn = await ctx.ensureActive(args?.connectionName);
-      const data = await Search.searchIFS(conn, args.path, args.term);
+      const timeoutMs = clampNumber(args?.timeoutMs, 60000, 1000, 600000);
+      const data = await withTimeout(
+        Search.searchIFS(conn, args.path, args.term, clampNumber(args?.maxResults, 2000, 1, 20000)),
+        timeoutMs,
+        `ibmi.search.ifs timed out after ${timeoutMs}ms. Search a narrower path.`
+      );
       return json(data ?? { term: args.term, hits: [] });
     }
     case "ibmi.find.ifs": {
       const conn = await ctx.ensureActive(args?.connectionName);
-      const data = await Search.findIFS(conn, args.path, args.term);
+      const timeoutMs = clampNumber(args?.timeoutMs, 60000, 1000, 600000);
+      const data = await withTimeout(
+        Search.findIFS(conn, args.path, args.term, clampNumber(args?.maxResults, 2000, 1, 20000)),
+        timeoutMs,
+        `ibmi.find.ifs timed out after ${timeoutMs}ms. Look under a narrower path.`
+      );
       return json(data ?? { term: args.term, hits: [] });
     }
     case "ibmi.actions.list": {
@@ -2076,7 +2105,19 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       const conn = await ctx.ensureActive(args?.connectionName);
       await enforceWritable(ctx, conn, "deploy.sync", args);
       const localPath = await guardLocalPath(ctx, args.localPath, "read");
-      await conn.client!.putDirectory(localPath, args.remotePath, { recursive: true, concurrency: 5 });
+      const failed: Array<{ path: string; message: string }> = [];
+      let uploaded = 0;
+      const complete = await conn.client!.putDirectory(localPath, args.remotePath, {
+        recursive: true,
+        concurrency: 5,
+        tick: (localFile: string, _remoteFile: string, error?: Error | null) => {
+          if (error) failed.push({ path: localFile, message: error.message || String(error) });
+          else uploaded += 1;
+        }
+      });
+      if (!complete || failed.length > 0) {
+        return jsonError(`deploy.uploadDirectory did not upload everything: ${failed.length} file(s) failed`, { uploaded, failed });
+      }
       return result("OK");
     }
     case "ibmi.deploy.uploadFiles": {
@@ -2187,12 +2228,13 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
     }
     case "ibmi.deploy.sync": {
       const conn = await ctx.ensureActive(args?.connectionName);
-      await enforceWritable(ctx, conn, "deploy.sync", args);
+      const dryRun = Boolean(args.dryRun);
+      // A dry run only compares: it changes nothing, so it neither asks nor is refused on a read-only connection.
+      if (!dryRun) await enforceWritable(ctx, conn, "deploy.sync", args);
       const localPath = await guardLocalPath(ctx, args.localPath, "read");
       const remotePath = String(args.remotePath);
       const method = normalizeDeployMethod(args.method);
       const overwrite = Boolean(args.overwrite);
-      const dryRun = Boolean(args.dryRun);
       const deleteExtraRemote = Boolean(args.deleteExtraRemote);
       if (deleteExtraRemote && (method === "gitChanged" || method === "selection")) {
         throw new Error(`deleteExtraRemote is only supported with method "all" or "changed"`);
@@ -4608,12 +4650,24 @@ async function refineComparisonByHash(conn: any, comparison: DeployComparison): 
 
 async function listLocalFiles(root: string): Promise<Map<string, DeployFileMeta>> {
   const resolvedRoot = path.resolve(root);
+  const realRoot = await fs.realpath(resolvedRoot).catch(() => resolvedRoot);
   const results = new Map<string, DeployFileMeta>();
   async function walk(dir: string) {
     const entries = await fs.readdir(dir, { withFileTypes: true });
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
       const rel = path.relative(resolvedRoot, full).replace(/\\/g, "/");
+      // A version-control folder is never part of a deploy.
+      if (isVersionControlPath(rel)) continue;
+      if (entry.isSymbolicLink()) {
+        // A link is followed only to a file inside the folder being deployed: one that leads outside it would
+        // upload a file the folder check never saw, and a linked folder is not walked.
+        const real = await fs.realpath(full).catch(() => undefined);
+        const stat = real ? await fs.stat(real).catch(() => undefined) : undefined;
+        const inside = real !== undefined && (real === realRoot || real.startsWith(realRoot + path.sep));
+        if (inside && stat?.isFile()) results.set(rel, { path: rel, size: stat.size });
+        continue;
+      }
       if (entry.isDirectory()) {
         await walk(full);
       } else {
@@ -4626,7 +4680,18 @@ async function listLocalFiles(root: string): Promise<Map<string, DeployFileMeta>
   return results;
 }
 
+/** .git, .svn and .hg folders: never uploaded, compared or deleted by a deploy. */
+export function isVersionControlPath(relativePath: string) {
+  return /(^|\/)\.(git|svn|hg)(\/|$)/.test(String(relativePath || "").replace(/\\/g, "/"));
+}
+
 async function listRemoteFiles(conn: any, remoteRoot: string): Promise<Map<string, DeployFileMeta>> {
+  const all = await listAllRemoteFiles(conn, remoteRoot);
+  for (const rel of [...all.keys()]) if (isVersionControlPath(rel)) all.delete(rel);
+  return all;
+}
+
+async function listAllRemoteFiles(conn: any, remoteRoot: string): Promise<Map<string, DeployFileMeta>> {
   const normalizedRoot = remoteRoot.replace(/\/$/, "");
   const find = conn.remoteFeatures.find || "/QOpenSys/pkgs/bin/find";
   const stat = conn.remoteFeatures.stat;

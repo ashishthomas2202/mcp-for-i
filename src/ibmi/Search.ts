@@ -184,38 +184,57 @@ export namespace Search {
     return Math.max(minimum, Math.min(maximum, Math.floor(parsed)));
   }
 
-  export type IfsSearchResults = SearchResults & { exitCode: number; warnings?: string[] };
+  export type IfsSearchResults = SearchResults & { exitCode: number; warnings?: string[]; truncated?: boolean };
 
-  export async function searchIFS(connection: IBMiClient, path: string, searchTerm: string): Promise<IfsSearchResults> {
+  const RC_MARK = "@@mcp-for-i-rc=";
+
+  /**
+   * Run a search command with its output cut at `maxLines` lines on the IBM i
+   * itself, so a search of a huge tree cannot flood the connection. The
+   * command's own exit code travels as a last line; when the cut drops that
+   * line, there was more output than asked for.
+   */
+  async function runCapped(connection: IBMiClient, command: string, maxLines: number, stdin?: string) {
+    const res = await connection.sendCommand({
+      command: `{ ${command}; echo "${RC_MARK}$?"; } | head -n ${maxLines + 1}`,
+      ...(stdin === undefined ? {} : { stdin })
+    });
+    const lines = String(res.stdout || "").split("\n");
+    while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
+    const last = lines.length > 0 ? lines[lines.length - 1].replace(/\r$/, "") : "";
+    if (last.startsWith(RC_MARK)) {
+      lines.pop();
+      return { stdout: lines.join("\n"), code: Number(last.substring(RC_MARK.length)) || 0, stderr: res.stderr, truncated: false };
+    }
+    const truncated = lines.length > maxLines;
+    return { stdout: lines.slice(0, maxLines).join("\n"), code: res.code ?? 0, stderr: res.stderr, truncated };
+  }
+
+  export async function searchIFS(connection: IBMiClient, path: string, searchTerm: string, maxResults = 2000): Promise<IfsSearchResults> {
     const grep = connection.remoteFeatures.grep;
     if (!grep) throw new Error("Grep must be installed on the remote system.");
 
-    const grepRes = await connection.sendCommand({
-      command: `${grep} -inr -F -f - ${Tools.escapePath(path)}`,
-      stdin: searchTerm
-    });
+    const grepRes = await runCapped(connection, `${grep} -inr -F -f - ${Tools.escapePath(path)}`, maxResults, searchTerm);
 
     // grep exits 1 when nothing matched and 2 when any file or directory could
     // not be read, even if other files matched. Keep whatever was printed and
     // report the problems as warnings instead of discarding every hit.
     return withIfsWarnings(
-      { term: searchTerm, hits: parseGrepOutput(grepRes.stdout || ""), exitCode: grepRes.code ?? 0 },
+      { term: searchTerm, hits: parseGrepOutput(grepRes.stdout || ""), exitCode: grepRes.code, ...(grepRes.truncated ? { truncated: true } : {}) },
       grepRes.stderr
     );
   }
 
-  export async function findIFS(connection: IBMiClient, path: string, findTerm: string): Promise<IfsSearchResults> {
+  export async function findIFS(connection: IBMiClient, path: string, findTerm: string, maxResults = 2000): Promise<IfsSearchResults> {
     const find = connection.remoteFeatures.find;
     if (!find) throw new Error("Find must be installed on the remote system.");
 
-    const findRes = await connection.sendCommand({
-      command: `${find} ${Tools.escapePath(path)} -type f -iname ${Tools.shellQuote(`*${findTerm}*`)} -print`
-    });
+    const findRes = await runCapped(connection, `${find} ${Tools.escapePath(path)} -type f -iname ${Tools.shellQuote(`*${findTerm}*`)} -print`, maxResults);
 
     // find exits 1 when a single directory is unreadable; the paths it did
     // print are still valid results.
     return withIfsWarnings(
-      { term: findTerm, hits: parseFindOutput(findRes.stdout || ""), exitCode: findRes.code ?? 0 },
+      { term: findTerm, hits: parseFindOutput(findRes.stdout || ""), exitCode: findRes.code, ...(findRes.truncated ? { truncated: true } : {}) },
       findRes.stderr
     );
   }

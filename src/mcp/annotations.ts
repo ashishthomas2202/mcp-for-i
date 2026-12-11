@@ -85,6 +85,9 @@ const DESTRUCTIVE = new Set([
   "ibmi.deploy.uploadFiles",
   "ibmi.deploy.sync",
   "ibmi.sql.execute",
+  // Closing an SQL job rolls back what it had not committed; cancel stops statements that are running.
+  "ibmi.sql.jobs.close",
+  "ibmi.sql.cancel",
   "ibmi.cl.run",
   "ibmi.spool.delete",
   "ibmi.jobs.end",
@@ -165,7 +168,10 @@ function isKnownNonDestructiveWrite(name: string) {
     "ibmi.journal.create",
     "ibmi.journal.receiver.change",
     "ibmi.journal.startPf",
-    "ibmi.journal.startIfs"
+    "ibmi.journal.startIfs",
+    // Opening an SQL job or setting its trace changes no data on the system.
+    "ibmi.sql.jobs.open",
+    "ibmi.sql.trace"
   ].includes(name);
 }
 

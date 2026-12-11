@@ -791,26 +791,3 @@ function canonicalJson(value: unknown): string {
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
 }
-
-function redactSensitive(input: unknown): unknown {
-  const secrets = ["password", "passphrase", "secret", "token", "apikey", "apiKey", "authorization"];
-  if (Array.isArray(input)) {
-    return input.map(redactSensitive);
-  }
-  if (typeof input === "object" && input !== null) {
-    const out: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
-      const lower = key.toLowerCase();
-      if (secrets.some(secret => lower.includes(secret.toLowerCase()))) {
-        out[key] = "***REDACTED***";
-      } else {
-        out[key] = redactSensitive(value);
-      }
-    }
-    return out;
-  }
-  if (typeof input === "string" && input.length > 1000) {
-    return `${input.substring(0, 1000)}...(truncated)`;
-  }
-  return input;
-}

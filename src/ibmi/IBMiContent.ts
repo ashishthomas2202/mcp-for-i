@@ -79,7 +79,11 @@ export class IBMiContent {
   async getFileList(remotePath: string): Promise<IFSFile[]> {
     const ls = this.ibmi.remoteFeatures.ls || "ls";
     const res = await this.ibmi.sendCommand({ command: `${ls} -la ${Tools.escapePath(remotePath)}` });
-    const lines = res.stdout.split("\n").filter(l => l.trim().length > 0);
+    const lines = String(res.stdout || "").split("\n").filter(l => l.trim().length > 0);
+    // A path that is not there, or cannot be read, is an error, not an empty folder.
+    if (res.code !== 0 && lines.length === 0) {
+      throw new Error(`Cannot list ${remotePath}: ${String(res.stderr || "").trim() || "path not found or not readable"}`);
+    }
     const files: IFSFile[] = [];
     for (const line of lines) {
       if (line.startsWith("total")) continue;
@@ -88,10 +92,12 @@ export class IBMiContent {
       const typeChar = parts[0][0];
       const name = parts.slice(8).join(" ");
       if (name === "." || name === "..") continue;
+      // Asked about a file, ls prints the path it was given: that is the file's path, not a name under it.
+      const isGivenPath = name.startsWith("/");
       files.push({
         type: typeChar === "d" ? "directory" : "streamfile",
-        name,
-        path: path.posix.join(remotePath, name),
+        name: isGivenPath ? path.posix.basename(name) : name,
+        path: isGivenPath ? name : path.posix.join(remotePath, name),
         size: Number(parts[4])
       });
     }
