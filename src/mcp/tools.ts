@@ -3,6 +3,7 @@ import { McpContext } from "./context.js";
 import { findToolModule, notifyModulesOfDisconnect, toolModules } from "./modules/index.js";
 import { withAnnotations } from "./annotations.js";
 import { runActionTool } from "./modules/compile.js";
+import { isReservedLibraryName, refuseProtectedLibrary } from "./modules/objects.js";
 import { parseEvfevent } from "../ibmi/evfevent.js";
 import { LocalLanguageActions } from "../ibmi/LocalLanguageActions.js";
 import { CompileTools } from "../ibmi/CompileTools.js";
@@ -1007,14 +1008,15 @@ export function getTools() {
     },
     {
       name: "ibmi.jobs.list",
-      description: "List active jobs with optional filters.",
+      description: "List active jobs, with optional filters. Set includeNotActive to add jobs waiting on a job queue and jobs that have ended but still have output.",
       inputSchema: {
         type: "object",
         properties: {
-          subsystem: { type: "string" },
-          userName: { type: "string" },
-          status: { type: "string" },
-          limit: { type: "number" },
+          subsystem: { type: "string", description: "Only jobs running in this subsystem." },
+          userName: { type: "string", description: "Only jobs of this user profile." },
+          status: { type: "string", description: "Only jobs whose status contains this text, for example MSGW, RUN or LCKW." },
+          includeNotActive: { type: "boolean", description: "Also list jobs on a job queue (JOBQ) and ended jobs with output (OUTQ). Without userName these are the signed-on user's own. Default false." },
+          limit: { type: "number", description: "Most jobs to return. Default 200, at most 5000." },
           connectionName: { type: "string" }
         }
       }
@@ -1061,23 +1063,24 @@ export function getTools() {
     },
     {
       name: "ibmi.subsystems.list",
-      description: "List active subsystems and active job counts.",
+      description: "List subsystems with their status, description library, active job count and job limit. Active subsystems only unless includeInactive is set.",
       inputSchema: {
         type: "object",
         properties: {
-          limit: { type: "number" },
+          includeInactive: { type: "boolean", description: "Also list subsystems that are not started. Default false." },
+          limit: { type: "number", description: "Most subsystems to return. Default 200, at most 5000." },
           connectionName: { type: "string" }
         }
       }
     },
     {
       name: "ibmi.subsystems.status",
-      description: "Get runtime status details for one subsystem.",
+      description: "One subsystem: whether it is active, its description library, job limit and monitor job, and the jobs running in it.",
       inputSchema: {
         type: "object",
         properties: {
-          subsystem: { type: "string" },
-          limit: { type: "number" },
+          subsystem: { type: "string", description: "Subsystem name, for example QBATCH." },
+          limit: { type: "number", description: "Most jobs to list. Default 500, at most 5000." },
           connectionName: { type: "string" }
         },
         required: ["subsystem"]
@@ -1169,14 +1172,14 @@ export function getTools() {
     },
     {
       name: "ibmi.authority.object.get",
-      description: "Get authority details for an object.",
+      description: "Who may do what to an object: each user's authority, with the object's owner, primary group and authorization list.",
       inputSchema: {
         type: "object",
         properties: {
-          library: { type: "string" },
-          object: { type: "string" },
-          objectType: { type: "string", default: "*FILE" },
-          limit: { type: "number" },
+          library: { type: "string", description: "Library of the object." },
+          object: { type: "string", description: "Object name." },
+          objectType: { type: "string", description: "Object type such as *FILE or *PGM. Leave out to get every object of that name in the library." },
+          limit: { type: "number", description: "Most rows to return. Default 500, at most 5000." },
           connectionName: { type: "string" }
         },
         required: ["library", "object"]
@@ -1227,15 +1230,15 @@ export function getTools() {
     },
     {
       name: "ibmi.dataarea.write",
-      description: "Write value into a data area.",
+      description: "Change a data area (CHGDTAARA). The value is formatted for the data area's type: text for *CHAR, a number for *DEC, 0 or 1 for *LGL.",
       inputSchema: {
         type: "object",
         properties: {
-          library: { type: "string" },
-          dataArea: { type: "string" },
-          value: { type: "string" },
-          startPosition: { type: "number", default: 1 },
-          length: { type: "number" },
+          library: { type: "string", description: "Library of the data area." },
+          dataArea: { type: "string", description: "Data area name." },
+          value: { type: "string", description: "New value. *DEC takes a number such as 123.45; *LGL takes 0/1, true/false or *ON/*OFF." },
+          startPosition: { type: "number", description: "*CHAR only: first position to change. Default 1." },
+          length: { type: "number", description: "*CHAR only: how many positions to change. Default: the length of the value." },
           connectionName: { type: "string" }
         },
         required: ["library", "dataArea", "value"]
@@ -1733,6 +1736,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
     }
     case "ibmi.qsys.members.write": {
       const conn = await ctx.ensureActive(args?.connectionName);
+      refuseProtectedLibrary(String(args?.library || ""), "writing members");
       await enforceWritable(ctx, conn, "qsys.write", args);
       const versionChecked = Boolean(args.expectedVersion || args.expectedSha256);
       let previous: MemberSnapshot | undefined;
@@ -1751,30 +1755,38 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
     }
     case "ibmi.qsys.members.create": {
       const conn = await ctx.ensureActive(args?.connectionName);
+      refuseProtectedLibrary(String(args?.library || ""), "creating members");
       await enforceWritable(ctx, conn, "qsys.write", args);
       await conn.content.createMember(args.library, args.sourceFile, args.member, args.srctype);
       return result("OK");
     }
     case "ibmi.qsys.members.rename": {
       const conn = await ctx.ensureActive(args?.connectionName);
+      refuseProtectedLibrary(String(args?.library || ""), "renaming members");
       await enforceWritable(ctx, conn, "members.rename", args);
       await conn.content.renameMember(args.library, args.sourceFile, args.member, args.newMember);
       return result("OK");
     }
     case "ibmi.qsys.members.delete": {
       const conn = await ctx.ensureActive(args?.connectionName);
+      refuseProtectedLibrary(String(args?.library || ""), "deleting members");
       await enforceWritable(ctx, conn, "members.delete", args);
       await conn.content.deleteMember(args.library, args.sourceFile, args.member);
       return result("OK");
     }
     case "ibmi.qsys.sourcefiles.create": {
       const conn = await ctx.ensureActive(args?.connectionName);
+      refuseProtectedLibrary(String(args?.library || ""), "creating source files");
       await enforceWritable(ctx, conn, "qsys.write", args);
       await conn.content.createSourceFile(args.library, args.sourceFile, args.rcdlen || 112);
       return result("OK");
     }
     case "ibmi.qsys.libraries.create": {
       const conn = await ctx.ensureActive(args?.connectionName);
+      // Names starting with Q or # are IBM's own, like the libraries a delete refuses.
+      if (isReservedLibraryName(String(args?.library || ""))) {
+        throw new Error(`Refused: ${String(args?.library).toUpperCase()} is a name reserved for system libraries`);
+      }
       await enforceWritable(ctx, conn, "qsys.write", args);
       await conn.content.createLibrary(args.library);
       return result("OK");
@@ -2656,6 +2668,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
         subsystem: args?.subsystem,
         userName: args?.userName,
         status: args?.status,
+        includeNotActive: Boolean(args?.includeNotActive),
         limit
       });
       return json(rows);
@@ -2696,7 +2709,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
     case "ibmi.subsystems.list": {
       const conn = await ctx.ensureActive(args?.connectionName);
       const limit = clampNumber(args?.limit, 200, 1, 5000);
-      const rows = await querySubsystemSummary(conn, limit);
+      const rows = await querySubsystemSummary(conn, limit, Boolean(args?.includeInactive));
       return json(rows);
     }
     case "ibmi.subsystems.status": {
@@ -2704,9 +2717,13 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       const subsystem = requireIbmObjectName(args.subsystem, "subsystem");
       const limit = clampNumber(args?.limit, 500, 1, 5000);
       const rows = await queryJobs(conn, { subsystem, limit });
+      const info = (await querySubsystemInfo(conn, subsystem).catch(() => []))[0];
       return json({
         subsystem,
-        activeJobs: rows.length,
+        // Without the system's own answer, jobs running in it are the only sign it is active.
+        status: info?.status ?? (rows.length > 0 ? "ACTIVE" : null),
+        ...(info ? { library: info.library, maximumActiveJobs: info.maximumActiveJobs, monitorJob: info.monitorJob, text: info.text } : {}),
+        activeJobs: info?.activeJobs ?? rows.length,
         jobs: rows
       });
     }
@@ -2788,7 +2805,8 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       const conn = await ctx.ensureActive(args?.connectionName);
       const library = requireIbmObjectName(args.library, "library");
       const object = requireIbmObjectName(args.object, "object");
-      const objectType = String(args?.objectType || "*FILE").toUpperCase();
+      const objectType = args?.objectType ? String(args.objectType).trim().toUpperCase() : undefined;
+      if (objectType && !/^\*[A-Z0-9]{1,9}$/.test(objectType)) throw new Error(`Invalid objectType: ${args.objectType}`);
       const limit = clampNumber(args?.limit, 500, 1, 5000);
       const rows = await queryObjectAuthorities(conn, { library, object, objectType, limit });
       return json(rows);
@@ -3339,12 +3357,15 @@ type JobQueryOptions = {
   subsystem?: string;
   userName?: string;
   status?: string;
+  /** Also list jobs on a job queue and ended jobs that still have output. */
+  includeNotActive?: boolean;
   limit: number;
 };
 
 async function queryJobs(conn: any, options: JobQueryOptions) {
   const scanLimit = Math.min(options.limit * 5, 5000);
   const rows: any[] = [];
+  let activeFailed = false;
 
   const activeWhere = buildJobWhereClause(options, {
     subsystem: "SUBSYSTEM",
@@ -3358,7 +3379,12 @@ async function queryJobs(conn: any, options: JobQueryOptions) {
     rows.push(...activeRows.map((row: any) => normalizeActiveJobRow(row)));
   } catch {
     // Continue with job_info fallback.
+    activeFailed = true;
   }
+
+  // Active jobs are the answer unless the caller asked for the others too, or
+  // the active-job service is not there.
+  if (!options.includeNotActive && !activeFailed) return rows.slice(0, options.limit);
 
   const allWhere = buildJobWhereClause(options, {
     subsystem: "JOB_SUBSYSTEM",
@@ -3366,8 +3392,10 @@ async function queryJobs(conn: any, options: JobQueryOptions) {
     status: "JOB_STATUS"
   });
   try {
+    const userFilter = String(options.userName || "").trim().toUpperCase();
     const allRows = await conn.runSQL(
-      `select * from table(qsys2.job_info('*ALL'))${allWhere} fetch first ${scanLimit} rows only`
+      `select * from table(qsys2.job_info(job_status_filter => '${activeFailed && !options.includeNotActive ? "*ACTIVE" : "*ALL"}'` +
+      `${userFilter ? `, job_user_filter => ${Tools.sqlString(userFilter)}` : ""}))${allWhere} fetch first ${scanLimit} rows only`
     );
     const seen = new Set(rows.map((row: any) => String(row.jobName || "")));
     for (const row of allRows.map((raw: any) => normalizeActiveJobRow(raw))) {
@@ -3403,7 +3431,35 @@ function buildJobWhereClause(
   return predicates.length > 0 ? ` where ${predicates.join(" and ")}` : "";
 }
 
-async function querySubsystemSummary(conn: any, limit: number) {
+/** Subsystems as the system reports them (QSYS2.SUBSYSTEM_INFO): one named, or all. */
+async function querySubsystemInfo(conn: any, subsystem?: string, includeInactive = true) {
+  const predicates = [
+    subsystem ? `subsystem_description = ${Tools.sqlString(subsystem)}` : "",
+    includeInactive ? "" : "status = 'ACTIVE'"
+  ].filter(Boolean);
+  const rows: any[] = await conn.runSQL(
+    `select subsystem_description, subsystem_description_library, status, current_active_jobs, maximum_active_jobs, ` +
+    `subsystem_monitor_job, text_description from qsys2.subsystem_info` +
+    `${predicates.length ? ` where ${predicates.join(" and ")}` : ""} order by subsystem_description`
+  );
+  return (rows || []).map(row => ({
+    subsystem: toNullableString(row.SUBSYSTEM_DESCRIPTION),
+    library: toNullableString(row.SUBSYSTEM_DESCRIPTION_LIBRARY),
+    status: toNullableString(row.STATUS),
+    activeJobs: toNullableNumber(row.CURRENT_ACTIVE_JOBS) ?? 0,
+    maximumActiveJobs: toNullableNumber(row.MAXIMUM_ACTIVE_JOBS),
+    monitorJob: toNullableString(row.SUBSYSTEM_MONITOR_JOB),
+    text: toNullableString(row.TEXT_DESCRIPTION)
+  }));
+}
+
+async function querySubsystemSummary(conn: any, limit: number, includeInactive = false) {
+  try {
+    const subsystems = await querySubsystemInfo(conn, undefined, includeInactive);
+    if (subsystems.length > 0) return subsystems.slice(0, limit);
+  } catch {
+    // An older release without SUBSYSTEM_INFO: count the active jobs instead.
+  }
   const jobs = await queryJobs(conn, { limit: 5000 });
   const counts = new Map<string, number>();
   for (const job of jobs) {
@@ -3492,7 +3548,7 @@ async function querySpoolEntries(conn: any, options: SpoolQueryOptions) {
     const filters = [
       options.outputQueue ? `output_queue = ${Tools.sqlString(options.outputQueue)}` : "",
       options.outputQueueLibrary ? `output_queue_library = ${Tools.sqlString(options.outputQueueLibrary)}` : "",
-      options.jobName && !qualifiedJob ? `job_name = ${Tools.sqlString(options.jobName)}` : ""
+      options.jobName && !qualifiedJob ? `job_name like ${Tools.sqlString(`%/${options.jobName}`)}` : ""
     ].filter(Boolean);
     queries.push(`select * from table(qsys2.spooled_file_info(${params})) x${filters.length ? ` where ${filters.join(" and ")}` : ""} order by creation_timestamp desc fetch first ${limit} rows only`);
   }
@@ -3588,19 +3644,17 @@ function normalizeLockEntry(row: Record<string, unknown>) {
 type ObjectAuthorityOptions = {
   library: string;
   object: string;
-  objectType: string;
+  objectType?: string;
   limit: number;
 };
 
 async function queryObjectAuthorities(conn: any, options: ObjectAuthorityOptions) {
   const rows = await conn.runSQL(
-    `select * from qsys2.object_privileges where upper(object_schema)=${Tools.sqlString(options.library)} and upper(object_name)=${Tools.sqlString(options.object)} fetch first ${options.limit} rows only`
+    `select * from qsys2.object_privileges where object_schema=${Tools.sqlString(options.library)} and object_name=${Tools.sqlString(options.object)}` +
+    // The type is part of the query, so the row limit counts only rows of the type asked for.
+    `${options.objectType ? ` and object_type=${Tools.sqlString(options.objectType)}` : ""} fetch first ${options.limit} rows only`
   );
-  let normalized = rows.map(normalizeObjectAuthorityRow);
-  if (options.objectType) {
-    normalized = normalized.filter((row: any) => !row.objectType || row.objectType === options.objectType);
-  }
-  return normalized;
+  return rows.map(normalizeObjectAuthorityRow);
 }
 
 function normalizeObjectAuthorityRow(row: Record<string, unknown>) {
@@ -3612,7 +3666,9 @@ function normalizeObjectAuthorityRow(row: Record<string, unknown>) {
     grantee: toNullableString(pickFirst(row, ["GRANTEE", "AUTHORIZATION_NAME"])),
     grantor: toNullableString(pickFirst(row, ["GRANTOR"])),
     authority: toNullableString(pickFirst(row, ["OBJECT_AUTHORITY", "DATA_AUTHORITY", "PRIVILEGE_TYPE"])),
-    inherited: toNullableString(pickFirst(row, ["IS_GRANTABLE", "INHERITED"])),
+    owner: toNullableString(pickFirst(row, ["OWNER"])),
+    primaryGroup: toNullableString(pickFirst(row, ["PRIMARY_GROUP"])),
+    authorizationList: toNullableString(pickFirst(row, ["AUTHORIZATION_LIST"])),
     raw: row
   };
 }
@@ -4367,7 +4423,8 @@ function buildChangeDataAreaCommand(
 ) {
   const target = `${library}/${dataArea}`;
   const type = String(info?.type || "*CHAR").trim().toUpperCase();
-  const substringRequested = args?.startPosition !== undefined || args?.length !== undefined;
+  // startPosition 1 with no length is what a client sends when it fills in defaults: not a request for part of the value.
+  const substringRequested = (args?.startPosition !== undefined && Number(args.startPosition) !== 1) || args?.length !== undefined;
   if (type === "*DEC") {
     if (substringRequested) throw new Error("startPosition and length are only valid for *CHAR data areas");
     const text = value.trim();
