@@ -546,7 +546,7 @@ export const compileModule: ToolModule = {
           objectName: { type: "string", description: "Object (program, module, file) the compile created." },
           userName: { type: "string", description: "Spooled file owner. Defaults to the connection user." },
           since: { type: "string", description: "Only listings created at or after this IBM i timestamp (YYYY-MM-DD-HH.MM.SS[.ffffff])." },
-          maxLines: { type: "number", description: "Maximum listing lines to return (default 2000)." }
+          maxLines: { type: "number", description: "Maximum listing lines to return (default 2000, at most 20000). `truncated` says when the listing was longer." }
         },
         required: ["objectName"],
         additionalProperties: false

@@ -118,7 +118,7 @@ const tools: ToolModule["tools"] = [
           description: `Single-byte EBCDIC code page for screen text (default: the tn5250Ccsid setting, else 37). Supported: ${SUPPORTED_CCSIDS.join(", ")}.`
         },
         timeoutMs: TIMEOUT_MS,
-        approve: { type: "boolean", description: "Set true to approve guarded-policy operations (signOn)." }
+        approve: { type: "boolean", description: "Only used when the connection's approvalMode is \"agent\". By default the person is asked to confirm and this flag is ignored." }
       },
       additionalProperties: false
     },
@@ -164,11 +164,11 @@ const tools: ToolModule["tools"] = [
       properties: {
         connectionName: CONNECTION_NAME, session: SESSION_NAME,
         text: { type: "string", description: "Text typed at the cursor before the keys." },
-        keys: { type: "string", description: "Keys to press, for example \"Enter\", \"F3\" or \"Tab Tab Enter\"." },
+        keys: { type: "string", description: "Keys to press, separated by spaces, for example \"Enter\", \"F3\" or \"Tab Tab Enter\". Sent to the system: Enter, F1-F24, PageUp, PageDown, Help, Print, Clear, Attn (also Esc), SysReq. Handled on the screen: Tab, BackTab, Home, End, Reset, EraseEOF, EraseInput, FieldExit, FieldPlus, FieldMinus, Dup, Insert, Delete, Up, Down, Left, Right, NewLine." },
         cursorRow: { type: "number", description: "Move the cursor here (1-based) before typing." },
         cursorCol: { type: "number", description: "Move the cursor here (1-based) before typing." },
         timeoutMs: TIMEOUT_MS,
-        approve: { type: "boolean", description: "Set true to approve guarded-policy operations." }
+        approve: { type: "boolean", description: "Only used when the connection's approvalMode is \"agent\". By default the person is asked to confirm and this flag is ignored." }
       },
       additionalProperties: false
     },
@@ -189,7 +189,7 @@ const tools: ToolModule["tools"] = [
         doubleClick: { type: "boolean", default: false, description: "Move the cursor and press Enter." },
         hotspots: { type: "boolean", default: true, description: "Press the key named by a function-key legend under the click." },
         timeoutMs: TIMEOUT_MS,
-        approve: { type: "boolean", description: "Set true to approve guarded-policy operations." }
+        approve: { type: "boolean", description: "Only used when the connection's approvalMode is \"agent\". By default the person is asked to confirm and this flag is ignored." }
       },
       required: ["row", "col"],
       additionalProperties: false

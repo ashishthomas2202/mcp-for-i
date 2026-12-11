@@ -12,7 +12,7 @@ import { commandOutcome, enforceWritable, resolveIfsWriteOperation, toolError } 
  */
 
 const CONNECTION_NAME = { type: "string", description: "Saved IBM i connection name." };
-const APPROVE = { type: "boolean", description: "Set true to approve guarded-policy operations." };
+const APPROVE = { type: "boolean", description: "Only used when the connection's approvalMode is \"agent\". By default the person is asked to confirm and this flag is ignored." };
 const ANNOTATIONS = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
 
 const tools: ToolModule["tools"] = [

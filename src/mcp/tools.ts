@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "async_hooks";
 import { McpContext } from "./context.js";
 import { findToolModule, notifyModulesOfDisconnect, toolModules } from "./modules/index.js";
 import { withAnnotations } from "./annotations.js";
+import { TOOL_HELP } from "./toolHelp.generated.js";
 import { runActionTool } from "./modules/compile.js";
 import { isReservedLibraryName, refuseProtectedLibrary } from "./modules/objects.js";
 import { parseEvfevent } from "../ibmi/evfevent.js";
@@ -223,7 +224,7 @@ export function getTools() {
     },
     {
       name: "ibmi.connections.add",
-      description: "Add a saved IBM i connection (credentials are managed via local control-plane UI). The policy and the safety settings (readOnlyMode, tempDir, tempLibrary, autoClearTempData, mapepire*) can only be set in the web UI or config.json.",
+      description: "Add a saved IBM i connection (credentials are managed via local control-plane UI). The policy and the safety settings (readOnlyMode, tempDir, tempLibrary, autoClearTempData, mapepire*, sqlTransport) are set by a person: the policy profile on the control page, the rest in config.json.",
       inputSchema: {
         type: "object",
         properties: {
@@ -240,7 +241,7 @@ export function getTools() {
     },
     {
       name: "ibmi.connections.update",
-      description: "Update a saved IBM i connection (credentials are managed via local control-plane UI). The policy and the safety settings (readOnlyMode, tempDir, tempLibrary, autoClearTempData, mapepire*) can only be changed in the web UI or config.json.",
+      description: "Update a saved IBM i connection (credentials are managed via local control-plane UI). The policy and the safety settings (readOnlyMode, tempDir, tempLibrary, autoClearTempData, mapepire*, sqlTransport) are changed by a person: the policy profile on the control page, the rest in config.json.",
       inputSchema: {
         type: "object",
         properties: {
@@ -386,7 +387,7 @@ export function getTools() {
     },
     {
       name: "ibmi.qsys.libraries.create",
-      description: "Create a library.",
+      description: "Create a library (CRTLIB). Names reserved for system libraries, starting with Q or #, are refused.",
       inputSchema: { type: "object", properties: { library: { type: "string" } }, required: ["library"] }
     },
     {
@@ -1487,6 +1488,7 @@ export function getTools() {
     }
   ];
   return [...tools, ...toolModules.flatMap(module => module.tools)]
+    .map(withToolHelp)
     .map(withGuardedApprovalHint)
     .map(withApproveHostNote)
     .map(withSourceConnectionName)
@@ -5751,11 +5753,37 @@ const APPROVAL_HINT_TOOLS = new Set([
 const APPROVE_DESCRIPTION = "Only used when the connection's approvalMode is \"agent\". By default the user is asked to confirm guarded operations and this flag is ignored.";
 const APPROVE_HOST_NOTE = "Ignored when the connection's approvalMode is \"host\".";
 
-/** Every approve parameter says that host mode ignores it. */
+/**
+ * Gives the agent the words the documentation has for a tool: a description
+ * for every parameter the code left without one, and the documentation's
+ * summary where the code's own description is only a few words. What the
+ * code says itself is never replaced.
+ */
+function withToolHelp(tool: any) {
+  const help = TOOL_HELP[tool.name];
+  if (!help) return tool;
+  const properties = tool.inputSchema?.properties;
+  const described: Record<string, any> = {};
+  for (const [name, schema] of Object.entries<any>(properties || {})) {
+    if (!schema || typeof schema !== "object" || schema.description || !help.params[name]) continue;
+    described[name] = { ...schema, description: help.params[name] };
+  }
+  const filled = Object.keys(described).length > 0 ? { ...properties, ...described } : undefined;
+  const terse = String(tool.description || "").trim().length < 45 && help.summary.length > String(tool.description || "").trim().length;
+  if (!filled && !terse) return tool;
+  return {
+    ...tool,
+    ...(terse ? { description: help.summary } : {}),
+    ...(filled ? { inputSchema: { ...tool.inputSchema, properties: filled } } : {})
+  };
+}
+
+/** Every approve parameter says when it counts, and that host mode ignores it. */
 function withApproveHostNote(tool: any) {
   const approve = tool.inputSchema?.properties?.approve;
   if (!approve) return tool;
-  const description = approve.description ? `${String(approve.description).trim()} ${APPROVE_HOST_NOTE}` : APPROVE_HOST_NOTE;
+  const own = String(approve.description || APPROVE_DESCRIPTION).trim();
+  const description = `${own} ${APPROVE_HOST_NOTE}`;
   return {
     ...tool,
     inputSchema: {
