@@ -1,0 +1,368 @@
+{
+  "ibmi.ifs.list": {
+    "summary": "List the entries of an IFS directory.",
+    "details": "Runs `ls -la` on the path over SSH and parses the output. Hidden entries (names starting with a dot) are included; `.` and `..` are left out.\n\n- Every entry that is not a directory is reported as `streamfile`, including symbolic links (whose `name` then also holds the `-> target` text).\n- A path that does not exist, or cannot be read, returns an empty list rather than an error. Use [ibmi.ifs.stat](tool:ibmi.ifs.stat) when you need to know whether a path exists.\n- Point it at a directory. For a single file use `ibmi.ifs.stat`.\n\nRead-only: allowed under every policy profile. The path is still checked against the connection's `allowPaths` and `denyPaths`.",
+    "params": {
+      "path": "Absolute IFS directory to list, for example `/home/DEVUSER/project`.",
+      "connectionName": "Saved connection to use. Defaults to the active connection."
+    },
+    "returns": "A JSON array of entries, each with `type` (`directory` or `streamfile`), `name`, `path` and `size` in bytes.",
+    "example": {
+      "ask": "What is in /home/DEVUSER/project on DEV400?",
+      "arguments": { "path": "/home/DEVUSER/project", "connectionName": "DEV400" },
+      "result": "[\n  { \"type\": \"directory\", \"name\": \"qrpglesrc\", \"path\": \"/home/DEVUSER/project/qrpglesrc\", \"size\": 8192 },\n  { \"type\": \"streamfile\", \"name\": \"Rules.mk\", \"path\": \"/home/DEVUSER/project/Rules.mk\", \"size\": 412 }\n]"
+    },
+    "notes": [
+      "An empty array can mean an empty directory, a missing path or a path you are not authorized to read."
+    ],
+    "related": ["ibmi.ifs.stat", "ibmi.find.ifs", "ibmi.ifs.read"]
+  },
+  "ibmi.ifs.read": {
+    "summary": "Read the contents of an IFS stream file.",
+    "details": "Copies the file over SFTP as raw bytes, with no CCSID conversion, and returns it.\n\n- With `encoding` `auto` (the default), the bytes are returned as text when they are valid UTF-8 and contain no NUL byte. Anything else (binary files, or EBCDIC text) is returned base64-encoded.\n- The size is checked with `ls -ldL` before the transfer, and again after it. A file larger than `maxBytes` is refused with an error that gives its size; raise `maxBytes` (up to 16 MiB) or use [ibmi.ifs.download](tool:ibmi.ifs.download).\n\nRead-only: allowed under every policy profile. The path is checked against `allowPaths` and `denyPaths`.",
+    "params": {
+      "path": "Absolute IFS path of the stream file to read.",
+      "maxBytes": "Largest file size to accept, in bytes. Default 1048576 (1 MiB); values are clamped to 1 through 16777216 (16 MiB).",
+      "encoding": "`auto` (default): text if the file is valid UTF-8, otherwise base64. `utf8`: return text, or an error if the file is not valid UTF-8. `base64`: always return base64.",
+      "connectionName": "Saved connection to use. Defaults to the active connection."
+    },
+    "returns": "Text files come back as plain text. Otherwise a JSON object with `path`, `size`, `encoding` (`base64`) and `content`.",
+    "example": {
+      "ask": "Show me /home/DEVUSER/project/Rules.mk.",
+      "arguments": { "path": "/home/DEVUSER/project/Rules.mk" }
+    },
+    "notes": [
+      "A file stored in an EBCDIC CCSID is not valid UTF-8 and comes back as base64; there is no conversion on read.",
+      "An oversized file is refused, not truncated."
+    ],
+    "related": ["ibmi.ifs.write", "ibmi.ifs.download", "ibmi.ifs.stat"]
+  },
+  "ibmi.ifs.write": {
+    "summary": "Create or replace an IFS stream file with the text you give.",
+    "details": "Writes `content` as UTF-8 bytes to a local temporary file and copies it to the path over SFTP. The whole file is replaced; there is no append. Missing parent directories are created.\n\n- The bytes are written as they are; the file's CCSID tag is not set by this tool. Check it with [ibmi.ifs.stat](tool:ibmi.ifs.stat) and change it with [ibmi.deploy.setCcsid](tool:ibmi.deploy.setCcsid) if a program reads the file as EBCDIC.\n- The policy operation is `ifs.write`, or `qsys.write` when the path starts with `/QSYS.LIB/`.\n\nSafety: refused on a read-only connection and under the `read-only` policy profile. Under the default `guarded` profile, `ifs.write` does not ask; a path under `/QSYS.LIB/` is `qsys.write`, which asks the person first.",
+    "params": {
+      "path": "Absolute IFS path of the file to write.",
+      "content": "The full new contents of the file, as text. Written as UTF-8.",
+      "approve": "Only read when the connection's `approvalMode` is `agent`: set true to approve an operation that needs approval. Ignored in the default `prompt` mode and in `host` mode.",
+      "connectionName": "Saved connection to use. Defaults to the active connection."
+    },
+    "returns": "The text `OK`.",
+    "example": {
+      "ask": "Create /home/DEVUSER/project/.env.example with the line LOG_LEVEL=info.",
+      "arguments": { "path": "/home/DEVUSER/project/.env.example", "content": "LOG_LEVEL=info\n" }
+    },
+    "notes": [
+      "An existing file is overwritten without a warning."
+    ],
+    "related": ["ibmi.ifs.read", "ibmi.ifs.upload", "ibmi.deploy.setCcsid"]
+  },
+  "ibmi.ifs.mkdir": {
+    "summary": "Create an IFS directory, including any missing parent directories.",
+    "details": "Runs `mkdir -p` on the path. An existing directory is not an error.\n\nThe policy operation is `ifs.write`, or `qsys.write` for a path under `/QSYS.LIB/`. Refused on a read-only connection and under the `read-only` profile. Under the default `guarded` profile it does not ask for an ordinary IFS path.",
+    "params": {
+      "path": "Absolute IFS path of the directory to create.",
+      "approve": "Only read when the connection's `approvalMode` is `agent`: set true to approve an operation that needs approval. Ignored in the default `prompt` mode and in `host` mode.",
+      "connectionName": "Saved connection to use. Defaults to the active connection."
+    },
+    "returns": "The text `OK`, or an error with the `mkdir` exit code and message.",
+    "example": {
+      "ask": "Make a folder /home/DEVUSER/project/build.",
+      "arguments": { "path": "/home/DEVUSER/project/build" }
+    },
+    "related": ["ibmi.ifs.delete", "ibmi.ifs.list"]
+  },
+  "ibmi.ifs.delete": {
+    "summary": "Delete an IFS file, or a directory tree when recursive is true.",
+    "details": "Runs `rm -f`, or `rm -rf` with `recursive: true`. Before anything runs, the path is checked:\n\n- Refused: empty or relative paths, paths with `..` or wildcards (`*`, `?`, `[`, `]`), `/`, any top-level directory (`/home`, `/tmp`), a user home directory (`/home/DEVUSER`), a library through the IFS (`/QSYS.LIB/MYLIB.LIB`), second-level directories under `/QOpenSys` and `/QIBM`, and protected system locations (`/QIBM/ProdData`, `/QOpenSys/QIBM/ProdData`, and the QSYS, QSYS2, QUSRSYS and QGPL libraries).\n- A recursive delete also needs a path at least three levels deep (for example `/home/DEVUSER/project`) and `confirmPath` set to the same path.\n\nSafety: refused on a read-only connection and under the `read-only` profile. Under the default `guarded` profile it always asks the person, every time; it cannot be approved for the rest of the session. In `host` approval mode it is in the default `alwaysConfirm` list, so it also asks.",
+    "params": {
+      "path": "Absolute IFS path of the file or directory to delete.",
+      "recursive": "Set true to delete a directory and everything under it (`rm -rf`). Default false; a non-recursive delete of a non-empty directory fails.",
+      "confirmPath": "Required when `recursive` is true: repeat the exact path. A trailing slash is ignored; anything else must match.",
+      "approve": "Only read when the connection's `approvalMode` is `agent`: set true to approve the delete. Ignored in the default `prompt` mode and in `host` mode.",
+      "connectionName": "Saved connection to use. Defaults to the active connection."
+    },
+    "returns": "The text `OK`, or an error naming the reason it was refused or the `rm` failure.",
+    "example": {
+      "ask": "Delete the build folder /home/DEVUSER/project/build and everything in it.",
+      "arguments": { "path": "/home/DEVUSER/project/build", "recursive": true, "confirmPath": "/home/DEVUSER/project/build" }
+    },
+    "notes": [
+      "Because `rm -f` is used, deleting a path that does not exist reports OK.",
+      "There is no undo. Deleted stream files do not go to a recycle bin."
+    ],
+    "related": ["ibmi.ifs.move", "ibmi.ifs.stat"]
+  },
+  "ibmi.ifs.upload": {
+    "summary": "Copy one file from your PC to an IFS path.",
+    "details": "Copies the local file over SFTP as raw bytes, with no CCSID conversion. An existing remote file is replaced, and missing parent directories are created.\n\n- `localPath` must be inside the allowed local roots and outside protected locations (see the [IFS guide](guide:ifs)).\n- The policy operation is `ifs.write`, or `qsys.write` for a remote path under `/QSYS.LIB/`.\n\nSafety: refused on a read-only connection and under the `read-only` profile. Under the default `guarded` profile an ordinary IFS target does not ask.",
+    "params": {
+      "localPath": "Path of the file on your PC. `~` is expanded; the resolved path must be inside an allowed local root.",
+      "remotePath": "Absolute IFS path to write, including the file name.",
+      "approve": "Only read when the connection's `approvalMode` is `agent`: set true to approve an operation that needs approval. Ignored in the default `prompt` mode and in `host` mode.",
+      "connectionName": "Saved connection to use. Defaults to the active connection."
+    },
+    "returns": "The text `OK`.",
+    "example": {
+      "ask": "Upload my local qrpglesrc/orders.rpgle to /home/DEVUSER/project/qrpglesrc/orders.rpgle.",
+      "arguments": { "localPath": "~/work/project/qrpglesrc/orders.rpgle", "remotePath": "/home/DEVUSER/project/qrpglesrc/orders.rpgle" }
+    },
+    "notes": [
+      "To send many files, use ibmi.deploy.sync or ibmi.deploy.uploadFiles instead of calling this repeatedly."
+    ],
+    "related": ["ibmi.ifs.download", "ibmi.deploy.uploadFiles", "ibmi.deploy.sync"]
+  },
+  "ibmi.ifs.download": {
+    "summary": "Copy one IFS file to a path on your PC.",
+    "details": "Copies the remote file over SFTP as raw bytes, with no CCSID conversion, and writes it to `localPath`, replacing a local file that is there. There is no size limit, so use it for files too large for [ibmi.ifs.read](tool:ibmi.ifs.read).\n\n- `localPath` must be inside the allowed local roots and outside protected locations.\n- It changes nothing on the IBM i, so it is not refused under the `read-only` profile and needs no approval. The remote path is still checked against `allowPaths` and `denyPaths`.",
+    "params": {
+      "remotePath": "Absolute IFS path of the file to download.",
+      "localPath": "Path on your PC to write, including the file name. `~` is expanded; the resolved path must be inside an allowed local root.",
+      "connectionName": "Saved connection to use. Defaults to the active connection."
+    },
+    "returns": "The text `OK`.",
+    "example": {
+      "ask": "Download /home/DEVUSER/project/logs/build.log to my work folder.",
+      "arguments": { "remotePath": "/home/DEVUSER/project/logs/build.log", "localPath": "~/work/build.log" }
+    },
+    "notes": [
+      "The tool is marked destructive for MCP clients because it can overwrite a local file."
+    ],
+    "related": ["ibmi.ifs.read", "ibmi.ifs.upload"]
+  },
+  "ibmi.ifs.copy": {
+    "summary": "Copy an IFS file, or a whole directory tree, to a new IFS path.",
+    "details": "Runs `cp`, or `cp -R` with `recursive: true`.\n\n- The destination gets the same guard as [ibmi.ifs.delete](tool:ibmi.ifs.delete): no root, top-level directory, user home directory, `/QSYS.LIB/<lib>.LIB`, second-level `/QOpenSys` or `/QIBM` directory, protected system location, `..` or wildcards. For a recursive copy the source gets that guard too; a plain file source only has to be absolute, without `..` or wildcards, and not `/`.\n- The destination may not be the source or sit inside it.\n- An existing destination is refused unless `overwrite` is true. With `overwrite` and an existing directory as destination, the copy is placed inside that directory.\n- Both paths are checked against `allowPaths` and `denyPaths`.\n\nSafety: the policy operation is `ifs.write` (or `qsys.write` for a destination under `/QSYS.LIB/`). Refused on a read-only connection and under the `read-only` profile; under the default `guarded` profile an ordinary IFS destination does not ask.",
+    "params": {
+      "sourcePath": "Absolute IFS path to copy.",
+      "destinationPath": "Absolute IFS path to create.",
+      "recursive": "Set true to copy a directory and everything under it. Default false.",
+      "overwrite": "Allow an existing destination. Default false.",
+      "connectionName": "Saved connection to use. Defaults to the active connection.",
+      "approve": "Only read when the connection's `approvalMode` is `agent`: set true to approve an operation that needs approval. Ignored in `host` mode."
+    },
+    "returns": "JSON with `ok`, the exit `code`, `stdout`, `stderr`, the `command` that ran, `sourcePath` and `destinationPath`. A refused existing destination returns an error that says to pass `overwrite`.",
+    "example": {
+      "ask": "Make a backup copy of /home/DEVUSER/project/qrpglesrc as /home/DEVUSER/project/qrpglesrc.bak.",
+      "arguments": { "sourcePath": "/home/DEVUSER/project/qrpglesrc", "destinationPath": "/home/DEVUSER/project/qrpglesrc.bak", "recursive": true },
+      "result": "{ \"ok\": true, \"code\": 0, \"command\": \"cp -R '/home/DEVUSER/project/qrpglesrc' '/home/DEVUSER/project/qrpglesrc.bak'\", \"sourcePath\": \"/home/DEVUSER/project/qrpglesrc\", \"destinationPath\": \"/home/DEVUSER/project/qrpglesrc.bak\" }"
+    },
+    "notes": [
+      "`cp` does not change the CCSID tag of the copy; it keeps the bytes."
+    ],
+    "related": ["ibmi.ifs.move", "ibmi.ifs.delete"]
+  },
+  "ibmi.ifs.move": {
+    "summary": "Move or rename an IFS file or directory.",
+    "details": "Runs `mv`.\n\n- Both the source and the destination get the same guard as [ibmi.ifs.delete](tool:ibmi.ifs.delete): no root, top-level directory, user home directory, `/QSYS.LIB/<lib>.LIB`, second-level `/QOpenSys` or `/QIBM` directory, protected system location, `..` or wildcards.\n- The destination may not be the source or sit inside it.\n- An existing destination is refused unless `overwrite` is true. With `overwrite` and an existing directory as destination, the entry is moved inside that directory.\n- Both paths are checked against `allowPaths` and `denyPaths`.\n\nSafety: a move writes the destination (`ifs.write`, or `qsys.write` under `/QSYS.LIB/`) and removes the source, so it is also checked as `ifs.delete`. Refused on a read-only connection and under the `read-only` profile. Under the default `guarded` profile it asks the person first; in `host` mode it asks too, because `ifs.delete` is in `alwaysConfirm`.",
+    "params": {
+      "sourcePath": "Absolute IFS path to move.",
+      "destinationPath": "Absolute IFS path to move it to.",
+      "overwrite": "Allow an existing destination. Default false.",
+      "connectionName": "Saved connection to use. Defaults to the active connection.",
+      "approve": "Only read when the connection's `approvalMode` is `agent`: set true to approve the move. Ignored in `host` mode."
+    },
+    "returns": "JSON with `ok`, the exit `code`, `stdout`, `stderr`, the `command` that ran, `sourcePath` and `destinationPath`.",
+    "example": {
+      "ask": "Rename /home/DEVUSER/project/old-notes.txt to notes.txt in the same folder.",
+      "arguments": { "sourcePath": "/home/DEVUSER/project/old-notes.txt", "destinationPath": "/home/DEVUSER/project/notes.txt" }
+    },
+    "related": ["ibmi.ifs.copy", "ibmi.ifs.delete"]
+  },
+  "ibmi.ifs.stat": {
+    "summary": "Describe one IFS object: its type, CCSID, owner, size and dates.",
+    "details": "Reads `QSYS2.IFS_OBJECT_STATISTICS` for the exact path (no subtree). This is the way to check a stream file's CCSID.\n\nWhen the service is missing on the release, or returns no row, it falls back to `ls -ldL`. That result has no CCSID, and a warning says why the service could not be used.\n\nRead-only: allowed under every policy profile.",
+    "params": {
+      "path": "Absolute IFS path of the file, directory or link to describe.",
+      "connectionName": "Saved connection to use. Defaults to the active connection."
+    },
+    "returns": "JSON with `path`, `source` (`QSYS2.IFS_OBJECT_STATISTICS` or `ls`), `objectType` (`*STMF`, `*DIR`, `*SYMLNK` and so on), `ccsid`, `codePage`, `owner`, `group`, `size`, `allocatedSize`, `created`, `accessed`, `dataChanged`, `objectChanged`, `lastUsed` and `attributes` (every column the service returned). The `ls` fallback gives `objectType`, `permissions`, `owner`, `group`, `size`, `modified` and `raw`. A missing path returns an error.",
+    "example": {
+      "ask": "What CCSID is /home/DEVUSER/project/qrpglesrc/orders.rpgle?",
+      "arguments": { "path": "/home/DEVUSER/project/qrpglesrc/orders.rpgle" },
+      "result": "{\n  \"path\": \"/home/DEVUSER/project/qrpglesrc/orders.rpgle\",\n  \"source\": \"QSYS2.IFS_OBJECT_STATISTICS\",\n  \"objectType\": \"*STMF\",\n  \"ccsid\": 1208,\n  \"owner\": \"DEVUSER\",\n  \"size\": 5120,\n  \"dataChanged\": \"2026-12-01 14:22:05.000000\"\n}"
+    },
+    "related": ["ibmi.deploy.setCcsid", "ibmi.ifs.list"]
+  },
+  "ibmi.ifs.shortcuts.list": {
+    "summary": "List the IFS shortcuts saved for a connection.",
+    "details": "Shortcuts are favourite IFS paths stored in the connection's settings in the local mcp-for-i config. Nothing is read from the IBM i.",
+    "params": {
+      "connectionName": "Saved connection whose shortcuts to list. Defaults to the active connection; one of the two is required."
+    },
+    "returns": "A JSON array of path strings, empty when none are saved.",
+    "example": {
+      "ask": "What IFS shortcuts do I have on DEV400?",
+      "arguments": { "connectionName": "DEV400" },
+      "result": "[\"/home/DEVUSER/project\", \"/home/DEVUSER/logs\"]"
+    },
+    "related": ["ibmi.ifs.shortcuts.add", "ibmi.ifs.shortcuts.delete"]
+  },
+  "ibmi.ifs.shortcuts.add": {
+    "summary": "Save an IFS path as a shortcut for a connection.",
+    "details": "Adds the path to the connection's `ifsShortcuts` setting in the local config, unless the exact same string is already there. The path is not checked on the IBM i; it does not have to exist. It is checked against `allowPaths` and `denyPaths`.\n\nThis changes only local configuration, so it is not refused under the `read-only` profile and needs no approval.",
+    "params": {
+      "connectionName": "Saved connection to add the shortcut to. Defaults to the active connection.",
+      "path": "IFS path to save. Stored exactly as given."
+    },
+    "returns": "The text `OK`.",
+    "example": {
+      "ask": "Remember /home/DEVUSER/project as a shortcut.",
+      "arguments": { "path": "/home/DEVUSER/project" }
+    },
+    "related": ["ibmi.ifs.shortcuts.list", "ibmi.ifs.shortcuts.delete"]
+  },
+  "ibmi.ifs.shortcuts.delete": {
+    "summary": "Remove a saved IFS shortcut from a connection.",
+    "details": "Removes every shortcut whose text equals `path` exactly (case and trailing slash matter). Only the local config changes; nothing on the IBM i is deleted. Removing a path that is not saved is not an error.",
+    "params": {
+      "connectionName": "Saved connection to remove the shortcut from. Defaults to the active connection.",
+      "path": "The shortcut to remove, exactly as it was saved."
+    },
+    "returns": "The text `OK`.",
+    "example": {
+      "ask": "Drop the /home/DEVUSER/logs shortcut.",
+      "arguments": { "path": "/home/DEVUSER/logs" }
+    },
+    "related": ["ibmi.ifs.shortcuts.list", "ibmi.ifs.shortcuts.add"]
+  },
+  "ibmi.search.ifs": {
+    "summary": "Search the contents of IFS files under a path for a piece of text.",
+    "details": "Runs `grep -inr -F` under the path: recursive, case-insensitive, and a literal match (no regular expressions). The term is passed on standard input, so it never reaches the shell; a term with line breaks is searched as several separate terms.\n\n- Needs `grep` on the IBM i (`/QOpenSys/pkgs/bin/grep` or `/usr/bin/grep`).\n- Binary files are skipped.\n- There is no cap on the number of matches. Start from the narrowest directory you can.\n- Unreadable files or directories do not stop the search; their messages are returned in `warnings` (up to 50 lines).\n\nRead-only: allowed under every policy profile.",
+    "params": {
+      "path": "Absolute IFS file or directory to search under.",
+      "term": "Text to look for. Matched literally and without regard to case.",
+      "connectionName": "Saved connection to use. Defaults to the active connection."
+    },
+    "returns": "JSON with `term`, `hits` (one per file: `path` and `lines`, each with `number` and `content`), the grep `exitCode` (1 means nothing matched, 2 means something could not be read) and `warnings` when grep reported problems.",
+    "example": {
+      "ask": "Which files under /home/DEVUSER/project mention CUSTMAST?",
+      "arguments": { "path": "/home/DEVUSER/project", "term": "CUSTMAST" },
+      "result": "{\n  \"term\": \"CUSTMAST\",\n  \"hits\": [\n    { \"path\": \"/home/DEVUSER/project/qrpglesrc/orders.rpgle\", \"lines\": [ { \"number\": 12, \"content\": \"dcl-f custmast keyed;\" } ] }\n  ],\n  \"exitCode\": 0\n}"
+    },
+    "notes": [
+      "Text in files stored in an EBCDIC CCSID may not match, because grep compares bytes."
+    ],
+    "related": ["ibmi.find.ifs", "ibmi.search.members"]
+  },
+  "ibmi.find.ifs": {
+    "summary": "Find IFS files whose name contains a piece of text.",
+    "details": "Runs `find <path> -type f -iname '*term*'`: recursive, case-insensitive, files only (directories are not returned). Shell wildcards in the term (`*`, `?`) work as wildcards.\n\n- Needs `find` on the IBM i (`/QOpenSys/pkgs/bin/find` or `/usr/bin/find`).\n- There is no cap on the number of results.\n- Unreadable directories are skipped and reported in `warnings`.\n\nRead-only: allowed under every policy profile.",
+    "params": {
+      "path": "Absolute IFS directory to search under.",
+      "term": "Part of the file name to look for. Case does not matter.",
+      "connectionName": "Saved connection to use. Defaults to the active connection."
+    },
+    "returns": "JSON with `term`, `hits` (each with `path` and an empty `lines` array), the find `exitCode` and `warnings` when find reported problems.",
+    "example": {
+      "ask": "Find any file with 'orders' in its name under /home/DEVUSER/project.",
+      "arguments": { "path": "/home/DEVUSER/project", "term": "orders" },
+      "result": "{\n  \"term\": \"orders\",\n  \"hits\": [\n    { \"path\": \"/home/DEVUSER/project/qrpglesrc/orders.rpgle\", \"lines\": [] },\n    { \"path\": \"/home/DEVUSER/project/qsqlsrc/orders.sql\", \"lines\": [] }\n  ],\n  \"exitCode\": 0\n}"
+    },
+    "related": ["ibmi.search.ifs", "ibmi.ifs.list"]
+  },
+  "ibmi.deploy.uploadDirectory": {
+    "summary": "Upload a whole local folder to an IFS directory.",
+    "details": "Copies every file under `localPath` to `remotePath` over SFTP, five files at a time, creating the directory structure. Existing remote files are replaced. Nothing is compared first and nothing is deleted on the IBM i.\n\n- Files and folders whose names start with a dot (`.git`, `.vscode`, `.env`) are skipped.\n- Bytes are copied as they are; CCSID tags are not set. Follow with [ibmi.deploy.setCcsid](tool:ibmi.deploy.setCcsid) if needed.\n- `localPath` must be inside the allowed local roots.\n\nSafety: the policy operation is `deploy.sync`. Refused on a read-only connection and under the `read-only` profile. Under the default `guarded` profile it asks the person first (the answer can cover the rest of the session); in `host` mode it always asks.",
+    "params": {
+      "localPath": "Folder on your PC to upload. `~` is expanded; the resolved path must be inside an allowed local root.",
+      "remotePath": "Absolute IFS directory to upload into. Created if missing.",
+      "approve": "Only read when the connection's `approvalMode` is `agent`: set true to approve the upload. Ignored in the default `prompt` mode and in `host` mode.",
+      "connectionName": "Saved connection to use. Defaults to the active connection."
+    },
+    "returns": "The text `OK`.",
+    "example": {
+      "ask": "Upload my project folder to /home/DEVUSER/project.",
+      "arguments": { "localPath": "~/work/project", "remotePath": "/home/DEVUSER/project" }
+    },
+    "notes": [
+      "It returns OK even when some files failed to upload; check the result with ibmi.deploy.compare.",
+      "Prefer ibmi.deploy.sync for repeat deploys: it reports what it uploaded and skipped."
+    ],
+    "related": ["ibmi.deploy.sync", "ibmi.deploy.compare", "ibmi.deploy.setCcsid"]
+  },
+  "ibmi.deploy.uploadFiles": {
+    "summary": "Upload a list of local files into one IFS directory.",
+    "details": "Each file is copied over SFTP to `<remoteDirectory>/<file name>`. The local folder structure is not kept: only the file name is used, so two files with the same name overwrite each other. Existing remote files are replaced.\n\n- Every local path is checked against the allowed local roots before anything is uploaded.\n- Files are uploaded one by one; the first failure stops the call, and files before it stay uploaded.\n\nSafety: the policy operation is `deploy.sync`. Refused on a read-only connection and under the `read-only` profile. Under the default `guarded` profile it asks the person first; in `host` mode it always asks.",
+    "params": {
+      "localFiles": "Paths of the files on your PC. Each must resolve inside an allowed local root.",
+      "remoteDirectory": "Absolute IFS directory to put the files in.",
+      "approve": "Only read when the connection's `approvalMode` is `agent`: set true to approve the upload. Ignored in the default `prompt` mode and in `host` mode.",
+      "connectionName": "Saved connection to use. Defaults to the active connection."
+    },
+    "returns": "The text `OK`.",
+    "example": {
+      "ask": "Send orders.rpgle and custmast.rpgle from my qrpglesrc folder to /home/DEVUSER/project/qrpglesrc.",
+      "arguments": {
+        "localFiles": ["~/work/project/qrpglesrc/orders.rpgle", "~/work/project/qrpglesrc/custmast.rpgle"],
+        "remoteDirectory": "/home/DEVUSER/project/qrpglesrc"
+      }
+    },
+    "notes": [
+      "To keep relative paths, use ibmi.deploy.sync with method selection."
+    ],
+    "related": ["ibmi.deploy.sync", "ibmi.ifs.upload"]
+  },
+  "ibmi.deploy.setCcsid": {
+    "summary": "Set the CCSID tag of an IFS file, or of a directory and everything under it.",
+    "details": "Runs `setccsid -R <ccsid> <remotePath>` from `/QOpenSys/pkgs/bin/setccsid`. It changes the tag only; the bytes in the files are not converted. Use it after an upload so IBM i programs and compilers read the files with the right CCSID.\n\n- Needs the `setccsid` open-source package; without it the call fails with `setccsid not available on remote system`.\n- Always recursive.\n\nSafety: the policy operation is `deploy.sync`. Refused on a read-only connection and under the `read-only` profile. Under the default `guarded` profile it asks the person first; in `host` mode it always asks.",
+    "params": {
+      "remotePath": "Absolute IFS file or directory to tag.",
+      "ccsid": "CCSID to set, as a string. Default `1208` (UTF-8).",
+      "approve": "Only read when the connection's `approvalMode` is `agent`: set true to approve. Ignored in the default `prompt` mode and in `host` mode.",
+      "connectionName": "Saved connection to use. Defaults to the active connection."
+    },
+    "returns": "The text `OK`, or an error with the `setccsid` exit code and message.",
+    "example": {
+      "ask": "Tag everything under /home/DEVUSER/project as UTF-8.",
+      "arguments": { "remotePath": "/home/DEVUSER/project", "ccsid": "1208" }
+    },
+    "related": ["ibmi.ifs.stat", "ibmi.deploy.sync"]
+  },
+  "ibmi.deploy.compare": {
+    "summary": "Compare a local folder with an IFS directory and report what differs.",
+    "details": "Lists every file on both sides by path relative to the two roots, then sorts them into only local, only remote, identical, changed and unresolved.\n\n- `method: \"all\"` (default) compares sizes. Files of equal size count as identical even if their content differs. Files whose remote size could not be read are unresolved.\n- `method: \"changed\"` also hashes every file present on both sides with SHA-256 (locally in Node, remotely with `sha256sum` or `openssl` in batches of up to 200 files). It fails if the IBM i has neither tool. Files that could not be hashed remotely are unresolved.\n- The remote side is listed with `find` and `stat`. A remote directory that does not exist yet counts as empty.\n- Every local file is listed, including dot files and folders such as `.git`.\n\nRead-only: changes nothing on either side and is allowed under every policy profile. `localPath` must be inside the allowed local roots.",
+    "params": {
+      "localPath": "Folder on your PC. `~` is expanded; the resolved path must be inside an allowed local root.",
+      "remotePath": "Absolute IFS directory to compare with.",
+      "method": "`all` (default): compare by size. `changed`: compare by SHA-256 content hash. `gitChanged` and `selection` are refused here.",
+      "connectionName": "Saved connection to use. Defaults to the active connection."
+    },
+    "returns": "JSON with `localRoot`, `remoteRoot`, `onlyLocal`, `onlyRemote`, `identical` (relative paths), `changed` and `unresolved` (entries with `path`, sizes, SHA-256 values with method `changed`, and a `reason`), `comparedBy` (`sha256` with method `changed`) and a `summary` of counts.",
+    "example": {
+      "ask": "What is different between my local project and /home/DEVUSER/project?",
+      "arguments": { "localPath": "~/work/project", "remotePath": "/home/DEVUSER/project", "method": "changed" },
+      "result": "{\n  \"comparedBy\": \"sha256\",\n  \"onlyLocal\": [\"qrpglesrc/invoice.rpgle\"],\n  \"onlyRemote\": [\"qrpglesrc/old.rpgle\"],\n  \"changed\": [ { \"path\": \"qrpglesrc/orders.rpgle\", \"localSize\": 5180, \"remoteSize\": 5120, \"reason\": \"content_mismatch\" } ],\n  \"unresolved\": [],\n  \"summary\": { \"localFiles\": 14, \"remoteFiles\": 13, \"onlyLocal\": 1, \"onlyRemote\": 1, \"identical\": 12, \"changed\": 1, \"unresolved\": 0 }\n}"
+    },
+    "notes": [
+      "Size comparison misses edits that keep the same length; use method changed when that matters."
+    ],
+    "related": ["ibmi.deploy.sync", "ibmi.deploy.uploadDirectory"]
+  },
+  "ibmi.deploy.sync": {
+    "summary": "Bring an IFS directory up to date with a local folder, uploading only what the chosen method selects.",
+    "details": "Works out a plan, then (unless `dryRun`) uploads each file in it to the same relative path under `remotePath`, running `mkdir -p` for each remote directory first. Methods:\n\n- `all` (default): compare by size. Uploads files missing remotely. With `overwrite`, also uploads files whose size differs or could not be read; without it they are listed as skipped.\n- `changed`: compare by SHA-256. Uploads files missing remotely and files whose content differs or could not be hashed. Needs `sha256sum` or `openssl` on the IBM i.\n- `gitChanged`: runs `git status --porcelain -z --untracked-files=all` in `localPath` on your PC and uploads the staged, unstaged and untracked files under it. Files git reports as deleted are listed in `planned.gitDeleted` and never removed remotely. Needs git and a git work tree.\n- `selection`: uploads the paths in `files`, relative to `localPath`. Absolute paths, `..` and paths outside `localPath` are refused one by one and reported as errors.\n\n`deleteExtraRemote` (methods `all` and `changed` only) runs `rm -f` on each file that exists remotely but not locally. It never removes directories. With `all` and `changed`, every local file is a candidate, including dot files and folders such as `.git`.\n\nSafety: the policy operation is `deploy.sync`. Refused on a read-only connection and under the `read-only` profile, even with `dryRun`. Under the default `guarded` profile it asks the person first (the answer can cover the rest of the session); in `host` mode it always asks.",
+    "params": {
+      "localPath": "Folder on your PC. `~` is expanded; the resolved path must be inside an allowed local root.",
+      "remotePath": "Absolute IFS directory to sync into. Created as needed.",
+      "method": "`all` (default), `changed`, `gitChanged` or `selection`. See the details above.",
+      "files": "For method `selection` only: a non-empty list of file paths relative to `localPath`, with forward or back slashes.",
+      "overwrite": "Method `all` only: also upload files whose size differs or is unknown. Default false.",
+      "dryRun": "Work out and return the plan without uploading or deleting anything. Default false.",
+      "deleteExtraRemote": "Methods `all` and `changed` only: delete remote files that have no local counterpart. Default false.",
+      "approve": "Only read when the connection's `approvalMode` is `agent`: set true to approve the sync. Ignored in the default `prompt` mode and in `host` mode.",
+      "connectionName": "Saved connection to use. Defaults to the active connection."
+    },
+    "returns": "JSON with `ok`, `mode`, `comparison` (as from ibmi.deploy.compare, or null for `gitChanged` and `selection`), `planned` (`upload`, `delete`, `skippedChanged`, `unresolved`, and `gitDeleted` for `gitChanged`), `applied` (`uploaded`, `deleted`), a `summary` of counts (`planned`, `uploaded`, `unchanged`, `skipped`, `deleted`, `failed`) and `errors`. When any file fails the call returns an error that still carries this whole result.",
+    "example": {
+      "ask": "Push my changed files from ~/work/project to /home/DEVUSER/project, but show me the plan first.",
+      "arguments": { "localPath": "~/work/project", "remotePath": "/home/DEVUSER/project", "method": "changed", "dryRun": true },
+      "result": "{\n  \"ok\": true,\n  \"mode\": { \"method\": \"changed\", \"overwrite\": false, \"deleteExtraRemote\": false, \"dryRun\": true },\n  \"planned\": { \"upload\": [\"qrpglesrc/invoice.rpgle\", \"qrpglesrc/orders.rpgle\"], \"delete\": [], \"skippedChanged\": [], \"unresolved\": [] },\n  \"applied\": { \"uploaded\": [], \"deleted\": [] },\n  \"summary\": { \"planned\": 2, \"uploaded\": 0, \"unchanged\": 12, \"skipped\": 0, \"deleted\": 0, \"failed\": 0 },\n  \"errors\": []\n}"
+    },
+    "notes": [
+      "One failed file does not stop the others; failures are listed in `errors`.",
+      "Uploaded files keep their bytes; set the CCSID afterwards with ibmi.deploy.setCcsid if needed.",
+      "Files inside `localPath` are read as found, so a symbolic link inside the folder is followed."
+    ],
+    "related": ["ibmi.deploy.compare", "ibmi.deploy.uploadDirectory", "ibmi.deploy.setCcsid"]
+  }
+}

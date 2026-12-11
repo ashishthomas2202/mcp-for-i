@@ -28,6 +28,8 @@
     "start:controlplane": "node dist/controlplane/index.js",
     "dev": "ts-node src/index.ts",
     "dev:controlplane": "ts-node src/controlplane/index.ts",
+    "docs:build": "npm run build && node scripts/build-docs.mjs",
+    "docs:check": "npm run build && node scripts/build-docs.mjs --strict",
     "test": "npm run build && node scripts/run-unit-tests.mjs",
     "test:all": "npm run build && node --test test/*.mjs",
     "test:ibmi": "npm run build && node --test test/ibmi.integration.test.mjs",
@@ -52,5 +54,6 @@
     "dotenv": "^17.2.3",
     "ts-node": "^10.9.0",
     "typescript": "^5.4.0"
-  }
+  },
+  "license": "MIT"
 }

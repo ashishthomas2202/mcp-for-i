@@ -149,6 +149,12 @@ The documentation catalog is also exposed through MCP resources: `ibmi-docs://ca
 ## SQL / CL
 - `ibmi.sql.query`
 - `ibmi.sql.execute`
+- `ibmi.sql.explain`
+- `ibmi.sql.cancel`
+- `ibmi.sql.jobs.open`
+- `ibmi.sql.jobs.list`
+- `ibmi.sql.jobs.close`
+- `ibmi.sql.trace`
 - `ibmi.cl.run`
 
 ### SQL / CL Notes

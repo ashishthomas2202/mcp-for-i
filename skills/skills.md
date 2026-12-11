@@ -42,8 +42,8 @@ Run once per task:
 
 Example:
 ```json
-{"tool":"ibmi.connect","arguments":{"name":"Prism PCR image"}}
-{"tool":"ibmi.session.status","arguments":{"connectionName":"Prism PCR image"}}
+{"tool":"ibmi.connect","arguments":{"name":"DEV400"}}
+{"tool":"ibmi.session.status","arguments":{"connectionName":"DEV400"}}
 ```
 
 If session drops:

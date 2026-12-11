@@ -1,0 +1,453 @@
+{
+  "ibmi.connect": {
+    "summary": "Open a session to a saved IBM i connection and make it the active one.",
+    "details": "Signs on over SSH with the connection's saved host, port, user and either its private key or the password held in the OS keychain. The host key is checked against `known_hosts.json` first (trusted on first use, refused when it changes). After sign-on the server looks up the user's library list (`liblist`), checks the configured library list against the system and notes which helper programs exist in PASE (grep, find, setccsid and others).\n\nThe session becomes the active connection: later tools that are called without `connectionName` use it. Calling it again for a connection that is already open only checks that the session is healthy and makes it active again.\n\nCredentials cannot be passed to this tool. Host, user, password and key arguments are refused with `Direct credential/host arguments are disabled. Save a connection and connect by name.` Save the connection first in the control plane or with `ibmi.connections.add`.\n\nYou rarely need it: any tool given a `connectionName` connects by itself when that connection is not open yet. It is not refused under a read-only policy.",
+    "params": {
+      "name": "Name of a saved connection, exactly as listed by `ibmi.connections.list` (case-sensitive)."
+    },
+    "returns": "The text `Connected to <name>`. An unknown name fails with `Unknown connection: <name>`.",
+    "example": {
+      "ask": "Connect to DEV400.",
+      "arguments": { "name": "DEV400" },
+      "result": "Connected to DEV400"
+    },
+    "notes": [
+      "The persistent SQL job (Mapepire) is not started here; it opens on the first SQL call of the session.",
+      "A password connection needs its password in the keychain of the computer that runs the MCP server."
+    ],
+    "related": ["ibmi.session.status", "ibmi.session.bootstrap", "ibmi.disconnect", "ibmi.connections.list"]
+  },
+  "ibmi.disconnect": {
+    "summary": "Close an open session: end its SQL job and sign off SSH.",
+    "details": "Ends the persistent SQL job and any extra SQL jobs of the session, closes the SSH connection and closes the connection's 5250 sessions. With no `connectionName` the active session is closed.\n\nAfter closing the active session there is no active connection any more: the server never switches to another open session by itself, so later calls without `connectionName` fail until you connect again. Closing a connection that is not open does nothing and still answers `Disconnected`.",
+    "params": {
+      "connectionName": "Saved connection to close. Default: the active session."
+    },
+    "returns": "The text `Disconnected`.",
+    "example": {
+      "ask": "Disconnect from DEV400.",
+      "arguments": { "connectionName": "DEV400" },
+      "result": "Disconnected"
+    },
+    "notes": [
+      "QTEMP objects and job changes made in the SQL job are lost when it ends."
+    ],
+    "related": ["ibmi.session.terminate", "ibmi.connect"]
+  },
+  "ibmi.session.list": {
+    "summary": "List the sessions this MCP server has open, with their state and idle time left.",
+    "details": "Shows only sessions held by this server process. Each MCP client starts its own server, so a session opened from another client or window is not listed here. The control plane's Overview page shows the snapshot the last active server wrote.",
+    "params": {},
+    "returns": "An array with one entry per session: `name`, `active` (whether it is the active connection), `state` (`connected`, `reconnecting` or `error`), `policy` (the policy profile), `lastUsedAt`, `lastValidatedAt`, `expiresAt`, `idleSecondsRemaining` and `lastError`.",
+    "example": {
+      "ask": "Which IBM i sessions are open?",
+      "arguments": {},
+      "result": "[\n  {\n    \"name\": \"DEV400\",\n    \"active\": true,\n    \"state\": \"connected\",\n    \"policy\": \"guarded\",\n    \"lastUsedAt\": \"2026-12-11T14:02:11.000Z\",\n    \"expiresAt\": \"2026-12-11T14:32:11.000Z\",\n    \"idleSecondsRemaining\": 1740\n  }\n]"
+    },
+    "related": ["ibmi.session.status", "ibmi.session.keepalive"]
+  },
+  "ibmi.session.status": {
+    "summary": "Show the state of one session, including which SQL transport it uses.",
+    "details": "Reads the server's own record of the session; it does not contact the IBM i. When the connection is not open the answer is `connected: false`. Use it to see why SQL is slow or behaves like a fresh job: `sqlJob` says whether the persistent Mapepire job is in use, the mode and job name, and why it is not available.",
+    "params": {
+      "connectionName": "Saved connection to report on. Default: the active session."
+    },
+    "returns": "`connected`, `name`, `active`, `state`, `policy`, `lastUsedAt`, `lastValidatedAt`, `expiresAt`, `idleSecondsRemaining`, `lastError`, and `sqlJob` with `transport` (setting), `active` (`mapepire`, `qzdfmdb2` or `not-started`), `mode`, `technique`, `jobName`, `unavailableReason`, `lastError` and `libraryListWarning` where they apply.",
+    "example": {
+      "ask": "Is my DEV400 session healthy, and is it using Mapepire?",
+      "arguments": { "connectionName": "DEV400" },
+      "result": "{\n  \"connected\": true,\n  \"name\": \"DEV400\",\n  \"state\": \"connected\",\n  \"policy\": \"guarded\",\n  \"idleSecondsRemaining\": 1650,\n  \"sqlJob\": {\n    \"transport\": \"auto\",\n    \"active\": \"mapepire\",\n    \"mode\": \"ssh\",\n    \"technique\": \"tcp\",\n    \"jobName\": \"123456/QUSER/QZDASOINIT\"\n  }\n}"
+    },
+    "notes": [
+      "`sqlJob.active` is `not-started` until the first SQL call of the session."
+    ],
+    "related": ["ibmi.session.list", "ibmi.session.bootstrap", "ibmi.session.keepalive"]
+  },
+  "ibmi.session.keepalive": {
+    "summary": "Check a session is alive and restart its idle timer.",
+    "details": "Runs a small health check over SSH (reconnecting if the link dropped, up to the configured number of attempts) and resets the idle timeout, so the session is not closed for inactivity. It does not open a session that is closed: it fails with `Session <name> is not connected`. With no `connectionName` and no active session it fails with `connectionName is required (no active session)`.",
+    "params": {
+      "connectionName": "Saved connection to keep alive. Default: the active session."
+    },
+    "returns": "The same status object as `ibmi.session.status`, after the check.",
+    "example": {
+      "ask": "Keep my DEV400 session open, I will be back in twenty minutes.",
+      "arguments": { "connectionName": "DEV400" }
+    },
+    "notes": [
+      "The idle timeout counts from the last tool call; the background health check does not reset it."
+    ],
+    "related": ["ibmi.session.status"]
+  },
+  "ibmi.session.terminate": {
+    "summary": "Close a session, like ibmi.disconnect, but fail when there is nothing to close.",
+    "details": "Ends the session's SQL jobs, closes SSH and closes the connection's 5250 sessions. Unlike `ibmi.disconnect`, it needs a target: with no `connectionName` and no active session it fails with `connectionName is required (no active session)`.",
+    "params": {
+      "connectionName": "Saved connection to close. Default: the active session."
+    },
+    "returns": "The text `Terminated`.",
+    "example": {
+      "ask": "End the DEV400 session.",
+      "arguments": { "connectionName": "DEV400" },
+      "result": "Terminated"
+    },
+    "related": ["ibmi.disconnect"]
+  },
+  "ibmi.session.bootstrap": {
+    "summary": "Get everything an agent needs to start work on a connection in one call.",
+    "details": "Connects if needed, then reads the system name, release and signed-on user from `SYSIBMADM.ENV_SYS_INFO` (cached per session) and adds the connection's library settings, policy and transports. Agents call it first so they know the release, which library list is in effect and what the policy lets them do.\n\nOn older releases without `SYSIBMADM.ENV_SYS_INFO` the release, user and system name are left out rather than failing.",
+    "params": {
+      "connectionName": "Saved connection to start on. Required."
+    },
+    "returns": "`connectionName`, `host`, `systemName`, `effectiveUser`, `release` (for example `7.5`), `currentLibrary`, `libraryList`, `defaultUserLibraries`, `ccsid`, `sourceFileCcsid`, `policy` (the full policy object), `transports` (`sql`, `sqlJob`, `sourceRead`), `remoteFeatures` (helper programs found in PASE), `capabilities` and `validatedAt`.",
+    "example": {
+      "ask": "Get set up on DEV400 and tell me what release it runs.",
+      "arguments": { "connectionName": "DEV400" },
+      "result": "{\n  \"connectionName\": \"DEV400\",\n  \"host\": \"dev400.example.com\",\n  \"effectiveUser\": \"DEVUSER\",\n  \"release\": \"7.5\",\n  \"currentLibrary\": \"MYLIB\",\n  \"libraryList\": [\"MYLIB\", \"APPLIB\"],\n  \"policy\": { \"profile\": \"guarded\", \"requireApprovalFor\": [\"sql.write\", \"cl.run\", \"deploy.sync\", \"ifs.delete\", \"qsys.write\"] },\n  \"transports\": { \"sql\": \"QZDFMDB2\", \"sourceRead\": [\"sql-member\", \"cpytostmf\"] }\n}"
+    },
+    "notes": [
+      "`transports.sql` says `QZDFMDB2` until the persistent SQL job has opened; `transports.sqlJob` has the details."
+    ],
+    "related": ["ibmi.connect", "ibmi.session.status", "ibmi.system.info"]
+  },
+  "ibmi.connections.list": {
+    "summary": "List the saved connections in config.json.",
+    "details": "Reads the local config file; it does not contact any IBM i. Passwords are never included: they live in the OS keychain.",
+    "params": {},
+    "returns": "An array of saved connections, each with `name`, `host`, `port`, `username`, and where set `privateKeyPath`, `settings`, `profiles`, `currentProfile`, `policy`, `keepaliveInterval`, `readyTimeout` and `sshDebug`.",
+    "example": {
+      "ask": "Which IBM i systems do I have set up?",
+      "arguments": {},
+      "result": "[\n  {\n    \"name\": \"DEV400\",\n    \"host\": \"dev400.example.com\",\n    \"port\": 22,\n    \"username\": \"DEVUSER\",\n    \"settings\": { \"currentLibrary\": \"MYLIB\", \"libraryList\": [\"MYLIB\", \"APPLIB\"] },\n    \"policy\": { \"profile\": \"guarded\" }\n  }\n]"
+    },
+    "related": ["ibmi.connections.add", "ibmi.connect"]
+  },
+  "ibmi.connections.add": {
+    "summary": "Save a new connection (host, user, optional SSH key and settings) without a password.",
+    "details": "Writes a new entry to `config.json`. The agent cannot set a password: add it afterwards in the control plane, which stores it in the OS keychain. A key-based connection (`privateKeyPath`) needs no password.\n\nRefused:\n- `password` or `storePassword` arguments.\n- A `policy`. New connections get the default `guarded` policy; change it in the control plane or in config.json.\n- The safety settings `readOnlyMode`, `tempDir`, `tempLibrary`, `autoClearTempData`, `mapepireMode`, `mapepirePort`, `mapepireServerPath` and `mapepireJavaPath` (`ibmi.connections.add cannot change ... These settings control what the agent may do; change them in the web UI or in config.json.`).\n- A name that already exists (`Connection <name> already exists`). Use `ibmi.connections.update` instead.\n\nNo approval prompt is shown: it only changes the local config file. It is not refused under a read-only policy.",
+    "params": {
+      "name": "Name for the connection, used by every other tool (for example `DEV400`). Must be new.",
+      "host": "Host name or IP address of the IBM i.",
+      "port": "SSH port. Default 22.",
+      "username": "IBM i user profile to sign on with.",
+      "privateKeyPath": "Full path, on the computer that runs the server, of an OpenSSH private key for this user. `~` is not expanded. Passphrase-protected keys are not supported.",
+      "settings": "Per-connection settings that override the global ones, for example `currentLibrary`, `libraryList`, `sqlTransport`, `sessionIdleMinutes` or the `tn5250*` and `testJob*` settings. Every key is described in the Configuration guide. The safety settings listed above are refused."
+    },
+    "returns": "The text `Connection <name> saved`.",
+    "example": {
+      "ask": "Add a connection DEV400 to dev400.example.com as DEVUSER, with MYLIB as current library.",
+      "arguments": {
+        "name": "DEV400",
+        "host": "dev400.example.com",
+        "username": "DEVUSER",
+        "settings": { "currentLibrary": "MYLIB", "libraryList": ["MYLIB", "APPLIB"] }
+      },
+      "result": "Connection DEV400 saved"
+    },
+    "notes": [
+      "A password connection cannot sign on until the password is saved in the control plane.",
+      "The host key is not checked here; it is recorded on the first `ibmi.connect`."
+    ],
+    "related": ["ibmi.connections.update", "ibmi.connections.list", "ibmi.connect"]
+  },
+  "ibmi.connections.update": {
+    "summary": "Change a saved connection's host, port, user, key path or settings.",
+    "details": "Only the fields you pass change. `settings` is merged key by key into the existing settings, so passing `{ \"currentLibrary\": \"APPLIB\" }` leaves the other settings as they were. Changes apply the next time the connection is opened: an open session keeps the settings it started with until you disconnect and connect again.\n\nRefused:\n- `password`, `storePassword` and `policy` arguments, and the safety settings `readOnlyMode`, `tempDir`, `tempLibrary`, `autoClearTempData` and `mapepire*`.\n- Changing host, port or username of a connection that has a saved password: `Changing host, port or username requires entering the password again in the same request`. This stops a saved password being sent to another system. Make that change in the control plane, where you type the password again.\n- An unknown name (`Connection <name> not found`).\n\nNo approval prompt is shown, and it is not refused under a read-only policy: it changes only the local config file.",
+    "params": {
+      "name": "Name of the saved connection to change. Required. Renaming is done in the control plane.",
+      "host": "New host name or IP address.",
+      "port": "New SSH port.",
+      "username": "New IBM i user profile.",
+      "privateKeyPath": "New full path of an OpenSSH private key on this computer.",
+      "settings": "Settings to add or change; merged into the existing ones. Same keys as for `ibmi.connections.add`."
+    },
+    "returns": "The text `Connection <name> updated`.",
+    "example": {
+      "ask": "On DEV400, put APPLIB first in the saved library list and close idle sessions after an hour.",
+      "arguments": {
+        "name": "DEV400",
+        "settings": { "libraryList": ["APPLIB", "MYLIB"], "sessionIdleMinutes": 60 }
+      },
+      "result": "Connection DEV400 updated"
+    },
+    "notes": [
+      "An array setting such as `libraryList` is replaced as a whole, not merged."
+    ],
+    "related": ["ibmi.connections.add", "ibmi.libl.set", "ibmi.profiles.save"]
+  },
+  "ibmi.connections.delete": {
+    "summary": "Delete a saved connection and its stored password.",
+    "details": "Closes the connection's session if it is open, removes the entry from `config.json` and deletes its password from the OS keychain. Its profiles and filters go with it. The host key in `known_hosts.json` is kept.\n\nThe server shows no approval prompt for it; the tool is marked destructive, so clients that honour tool annotations may ask you first. It is not refused under a read-only policy.",
+    "params": {
+      "name": "Name of the saved connection to delete."
+    },
+    "returns": "The text `Connection <name> deleted`, also when no such connection existed.",
+    "example": {
+      "ask": "Remove the old TEST400 connection.",
+      "arguments": { "name": "TEST400" },
+      "result": "Connection TEST400 deleted"
+    },
+    "notes": [
+      "This cannot be undone; the password has to be entered again if you add the connection back."
+    ],
+    "related": ["ibmi.connections.list"]
+  },
+  "ibmi.profiles.list": {
+    "summary": "List the library-list profiles saved for a connection.",
+    "details": "Reads `config.json`; no IBM i call. The connection's `currentProfile` (the active one) is shown by `ibmi.connections.list`.",
+    "params": {
+      "connectionName": "Saved connection whose profiles to list. Default: the active session."
+    },
+    "returns": "An array of profiles: `name`, and where set `currentLibrary`, `libraryList`, `customVariables` and `setLibraryListCommand`.",
+    "example": {
+      "ask": "What profiles do I have on DEV400?",
+      "arguments": { "connectionName": "DEV400" },
+      "result": "[\n  { \"name\": \"orders\", \"currentLibrary\": \"MYLIB\", \"libraryList\": [\"MYLIB\", \"APPLIB\"] },\n  { \"name\": \"billing\", \"currentLibrary\": \"APPLIB\", \"libraryList\": [\"APPLIB\"] }\n]"
+    },
+    "related": ["ibmi.profiles.save", "ibmi.profiles.activate"]
+  },
+  "ibmi.profiles.save": {
+    "summary": "Create or replace a named library-list profile on a connection.",
+    "details": "A profile is a named current library, library list and set of custom variables you can switch to with `ibmi.profiles.activate`. Saving a profile with an existing name replaces it as a whole. Saving does not change the library list in effect; activating does.\n\nIt only changes `config.json`, so no approval prompt is shown and it is not refused under a read-only policy.",
+    "params": {
+      "connectionName": "Saved connection to store the profile on. Default: the active session.",
+      "profile": "The profile: `name` (required), `currentLibrary`, `libraryList` (in order, first is searched first), `customVariables` (`{ name, value }` pairs, available to actions as `&NAME`) and `setLibraryListCommand` (one CL command that `ibmi.libl.runProfileCommand` runs to build the list on the system)."
+    },
+    "returns": "The text `Profile <name> saved`.",
+    "example": {
+      "ask": "Save a profile 'orders' on DEV400 with MYLIB as current library and MYLIB, APPLIB on the list.",
+      "arguments": {
+        "connectionName": "DEV400",
+        "profile": { "name": "orders", "currentLibrary": "MYLIB", "libraryList": ["MYLIB", "APPLIB"] }
+      },
+      "result": "Profile orders saved"
+    },
+    "notes": [
+      "Give a profile both `currentLibrary` and `libraryList`: a value it leaves out is not taken from the connection settings when the connection opens with that profile active, so the user profile's job default is used."
+    ],
+    "related": ["ibmi.profiles.activate", "ibmi.profiles.list", "ibmi.libl.runProfileCommand"]
+  },
+  "ibmi.profiles.delete": {
+    "summary": "Delete a library-list profile from a connection.",
+    "details": "Removes the profile from `config.json`. If it was the active profile, the connection has no active profile afterwards; the library settings it last applied stay in the connection settings. Deleting a name that does not exist does nothing. No approval prompt; not refused under a read-only policy.",
+    "params": {
+      "connectionName": "Saved connection the profile belongs to. Default: the active session.",
+      "name": "Name of the profile to delete."
+    },
+    "returns": "The text `Profile <name> deleted`.",
+    "example": {
+      "ask": "Delete the billing profile on DEV400.",
+      "arguments": { "connectionName": "DEV400", "name": "billing" },
+      "result": "Profile billing deleted"
+    },
+    "related": ["ibmi.profiles.list"]
+  },
+  "ibmi.profiles.activate": {
+    "summary": "Switch a connection to a saved profile's current library, library list and variables.",
+    "details": "Connects if needed, marks the profile as the connection's `currentProfile`, and copies its `currentLibrary`, `libraryList` and `customVariables` into the connection settings, so every later SQL, CL and action call uses them. With `applyToJob: true` the list is also put into effect at once: in the persistent SQL job it runs `CHGLIBL`; without that job the list is checked now and applied at the start of each call. Libraries that do not exist are left out and named in a warning.\n\nApproval and policy:\n- Refused when the connection has `readOnlyMode` (`Connection is in read-only mode`) or the `read-only` policy (`Blocked by policy (read-only): qsys.write`).\n- Under `guarded` with the default `requireApprovalFor`, the person is asked to confirm (operation `qsys.write`); they may allow it until the server restarts.\n- In approval mode `agent`, `approve: true` is required instead. In approval mode `host` it runs without a prompt unless `alwaysConfirm` lists `qsys.write`.\n- `denyLibraries` and `allowLibraries` do not see the profile's libraries here; they apply when tools use them.",
+    "params": {
+      "connectionName": "Saved connection to switch. Default: the active session.",
+      "name": "Name of a saved profile on that connection.",
+      "applyToJob": "Also apply the library list to the open job now. Default false (it then takes effect from the next call).",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to approve. Ignored in the default `prompt` mode, where the person is asked, and in `host` mode."
+    },
+    "returns": "The text `Profile <name> activated`, followed by `. Warning: ...` when some libraries could not be applied.",
+    "example": {
+      "ask": "Switch DEV400 to the orders profile and apply it now.",
+      "arguments": { "connectionName": "DEV400", "name": "orders", "applyToJob": true },
+      "result": "Profile orders activated"
+    },
+    "notes": [
+      "Fails with `Profile <name> not found` when the profile is not saved on that connection."
+    ],
+    "related": ["ibmi.profiles.save", "ibmi.libl.get", "ibmi.libl.runProfileCommand"]
+  },
+  "ibmi.filters.list": {
+    "summary": "List the object filters saved on a connection.",
+    "details": "Reads the connection's `objectFilters` setting from `config.json`. A filter is a saved, named selection (library, object, types, member, member type) that you or the agent can read back and use as the arguments of listing tools such as `ibmi.qsys.objects.list` or `ibmi.qsys.members.list`. The server does not apply filters by itself.",
+    "params": {
+      "connectionName": "Saved connection whose filters to list. Default: the active session."
+    },
+    "returns": "An array of filters, each with `name`, `library`, `object`, `types`, `member` and where set `memberType`, `protected` and `filterType`.",
+    "example": {
+      "ask": "Show my saved filters on DEV400.",
+      "arguments": { "connectionName": "DEV400" },
+      "result": "[\n  {\n    \"name\": \"orders-rpg\",\n    \"library\": \"MYLIB\",\n    \"object\": \"QRPGLESRC\",\n    \"types\": [\"*FILE\"],\n    \"member\": \"ORD*\",\n    \"memberType\": \"RPGLE\"\n  }\n]"
+    },
+    "related": ["ibmi.filters.save", "ibmi.qsys.members.list"]
+  },
+  "ibmi.filters.save": {
+    "summary": "Create or replace a named object filter on a connection.",
+    "details": "Stores the filter in the connection's `objectFilters` setting. A filter with the same name is replaced. Only the local config changes: no approval prompt, and not refused under a read-only policy.\n\nThe fields are stored as given; nothing checks the pattern syntax or applies the filter. Treat a filter as a saved note of what to list, for the agent to pass to listing tools.",
+    "params": {
+      "connectionName": "Saved connection to store the filter on. Default: the active session.",
+      "filter": "The filter: `name`, `library`, `object`, `types` (object types such as `*FILE`, `*PGM`) and `member` are required; `memberType`, `protected` and `filterType` (`simple` or `regex`) are optional. The server stores `protected` but does not enforce it."
+    },
+    "returns": "The text `Filter <name> saved`.",
+    "example": {
+      "ask": "Save a filter 'orders-rpg' on DEV400 for RPGLE members starting with ORD in MYLIB/QRPGLESRC.",
+      "arguments": {
+        "connectionName": "DEV400",
+        "filter": {
+          "name": "orders-rpg",
+          "library": "MYLIB",
+          "object": "QRPGLESRC",
+          "types": ["*FILE"],
+          "member": "ORD*",
+          "memberType": "RPGLE",
+          "filterType": "simple"
+        }
+      },
+      "result": "Filter orders-rpg saved"
+    },
+    "related": ["ibmi.filters.list", "ibmi.filters.delete"]
+  },
+  "ibmi.filters.delete": {
+    "summary": "Delete a saved object filter by name.",
+    "details": "Removes the filter from the connection's `objectFilters` setting. A name that does not exist is ignored. Local config only; no approval prompt, not refused under a read-only policy.",
+    "params": {
+      "connectionName": "Saved connection the filter belongs to. Default: the active session.",
+      "name": "Name of the filter to delete."
+    },
+    "returns": "The text `Filter <name> deleted`.",
+    "example": {
+      "ask": "Delete the orders-rpg filter on DEV400.",
+      "arguments": { "connectionName": "DEV400", "name": "orders-rpg" },
+      "result": "Filter orders-rpg deleted"
+    },
+    "related": ["ibmi.filters.list"]
+  },
+  "ibmi.actions.list": {
+    "summary": "List the actions (compile and build commands) the agent can run, built-in and your own.",
+    "details": "Returns the built-in actions first, then the custom actions saved in `config.json`. Built-in member actions compile source members (`CRTBNDRPG`, `CRTSQLRPGI`, `CRTBNDCL`, `CRTCMD`, `CRTPF`, `CRTLF`, `CRTPRTF`, `CRTDSPF`, `RUNSQLSTM` and others). Built-in streamfile actions compile IFS source with `SRCSTMF`, run `RUNSQLSTM` on a `.sql` file, or build with gmake, TOBi (`makei`) or Source Orbit. Reads local data only.",
+    "params": {
+      "type": "Only actions of this target type: `member`, `streamfile`, `object` or `file`. An action without a type counts as `member`.",
+      "extension": "Only actions for this member type or file extension, for example `RPGLE`. Actions marked `GLOBAL` and actions without an extension list are always included. Case-insensitive."
+    },
+    "returns": "An array of actions with `name`, `command`, `type`, `environment` (`ile`, `qsh` or `pase`) and where set `extensions`, `deployFirst`, `postDownload`, `runOnProtected` and `outputToFile`.",
+    "example": {
+      "ask": "Which actions can compile an RPGLE member?",
+      "arguments": { "type": "member", "extension": "RPGLE" },
+      "result": "[\n  {\n    \"type\": \"member\",\n    \"name\": \"Create Bound RPG Program (CRTBNDRPG)\",\n    \"command\": \"CRTBNDRPG PGM(&OPENLIB/&OPENMBR) SRCFILE(&OPENLIB/&OPENSPF) SRCMBR(&OPENMBR) OPTION(*EVENTF) DBGVIEW(*SOURCE)\",\n    \"environment\": \"ile\",\n    \"extensions\": [\"RPGLE\", \"RPG\"]\n  }\n]"
+    },
+    "related": ["ibmi.actions.run", "ibmi.actions.save"]
+  },
+  "ibmi.actions.run": {
+    "summary": "Run an action, such as a compile, against a source member or an IFS stream file and return its errors.",
+    "details": "Picks the action by `actionName` (built-in or saved) or takes one inline in `action`, fills in its variables for the target, and runs the command on the IBM i:\n- `ile`: each line through `system` in a qsh job that first sets the connection's library list and current library.\n- `qsh`: in qsh, after the same library list setup.\n- `pase`: as a PASE shell command, with the variables also exported as environment variables.\n\nMember targets set `&OPENLIB`, `&OPENSPF`, `&OPENMBR`, `&EXT`, `&NAME`, `&SRCFILE`, `&FULLPATH` and their lower-case `L` forms. Stream file targets set `&FULLPATH`, `&RELATIVEPATH`, `&FILEDIR`, `&PARENT`, `&BASENAME`, `&NAME`, `&EXT`. Every target also has `&CURLIB`, `&BUILDLIB`, `&LIBLS`, `&USERNAME`, `&HOST`, `&HOME` and the connection's custom variables. A command that still holds a target variable the target does not set is refused before it runs.\n\nWhen the command contains `OPTION(*EVENTF)`, the EVFEVENT member is read from the compiled object's library and the errors come back grouped by source file, with line, column, severity and message id. `includeListing` adds the compile listing spooled file.\n\nApproval and policy:\n- Refused under `readOnlyMode` or the `read-only` policy.\n- Under `guarded` (default `prompt` mode) the person is asked to confirm (operation `qsys.write`; they may allow it until restart). Actions that run shell text (`qsh`, `pase`, or CL that starts a shell) are also confirmed as `shell.run`, every time.\n- `denyCommands`/`allowCommands` are checked against the expanded command; with `allowCommands` set, `qsh` and `pase` actions are refused.\n- In `agent` mode `approve: true` is required. In `host` mode it runs without a prompt unless the expanded command is critical (for example in `confirmClCommands`, or writing outside `trustedLibraries`).\n- `deployFirst` runs `ibmi.deploy.sync` first, which needs its own approval.",
+    "params": {
+      "actionName": "Name of a built-in or saved action. Built-in names win when a saved action has the same name. Give this or `action`.",
+      "action": "An action given inline instead of by name: `name`, `command`, `environment` (`ile`, `qsh` or `pase`) required; `type`, `extensions`, `deployFirst`, `postDownload`, `runOnProtected`, `outputToFile` optional.",
+      "targetType": "What the action runs against: `member` or `streamfile`. `file` (a local file) is refused. Required.",
+      "targetPath": "Stream file: absolute IFS path, without quotes, `$`, `;`, `|`, `&`, `<`, `>`, backslashes or `..`. Member: `LIB/FILE/MEMBER` or `LIB/FILE/MEMBER.TYPE`, or use `library`, `sourceFile` and `member`.",
+      "library": "Member target: library of the source file.",
+      "sourceFile": "Member target: source physical file, for example `QRPGLESRC`.",
+      "member": "Member target: member name.",
+      "extension": "Member type (looked up from the member when omitted) or stream file extension. Fills `&EXT`.",
+      "cwd": "Stream file actions: remote working directory. Default `remoteWorkspace`, then the connection's home directory.",
+      "localWorkspace": "Folder on this computer for `deployFirst`, `postDownload` and a relative `outputToFile`. Must be inside the allowed local roots.",
+      "remoteWorkspace": "IFS folder the local workspace deploys to. Required with `localWorkspace` when the action has `deployFirst`.",
+      "downloadTo": "Local folder for `postDownload` outputs. Default `localWorkspace`.",
+      "evfeventLibrary": "Read EVFEVENT from this library instead of the compiled object's library.",
+      "evfeventMember": "Read this EVFEVENT member instead of the one named after the compiled object.",
+      "includeListing": "Also return the compile listing spooled file created by this run. Default false.",
+      "listingMaxLines": "Most listing lines to return. Default 2000, range 1 to 20000.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to approve. Ignored in `prompt` mode (the person is asked) and in `host` mode.",
+      "connectionName": "Saved connection to run on. Default: the active session."
+    },
+    "returns": "`ok`, `status` (`success`, `warning` or `error`), `code`, `stdout`, `stderr`, `command` (expanded), `action`, `target`, `diagnostics`, and where they apply `evfevent`, `errors` (grouped by file), `errorSummary`, `listing`, `deploy`, `postDownload` and `outputFile`. A failed run comes back as an error whose text names the first compile error.",
+    "example": {
+      "ask": "Compile MYLIB/QRPGLESRC/ORDERS as a bound RPG program and show me any errors.",
+      "arguments": {
+        "actionName": "Create Bound RPG Program (CRTBNDRPG)",
+        "targetType": "member",
+        "library": "MYLIB",
+        "sourceFile": "QRPGLESRC",
+        "member": "ORDERS"
+      },
+      "result": "{\n  \"ok\": false,\n  \"status\": \"error\",\n  \"command\": \"CRTBNDRPG PGM(MYLIB/ORDERS) SRCFILE(MYLIB/QRPGLESRC) SRCMBR(ORDERS) OPTION(*EVENTF) DBGVIEW(*SOURCE)\",\n  \"errorSummary\": { \"total\": 1, \"errors\": 1, \"warnings\": 0 },\n  \"errors\": [{ \"file\": \"MYLIB/QRPGLESRC(ORDERS)\", \"errors\": [{ \"line\": 42, \"severity\": \"ERROR\", \"msgid\": \"RNF7030\", \"text\": \"The name or indicator CUSTNO is not defined.\" }] }]\n}"
+    },
+    "notes": [
+      "An action whose `type` differs from `targetType` is refused.",
+      "Most built-in stream file actions create the object in `&CURLIB`, the connection's current library."
+    ],
+    "related": ["ibmi.actions.list", "ibmi.actions.save", "ibmi.compile.listing", "ibmi.diagnostics.parseEvfevent"]
+  },
+  "ibmi.actions.save": {
+    "summary": "Create or replace a custom action in config.json.",
+    "details": "Custom actions are shared by all connections. Saving an action with an existing custom name replaces it. Nothing runs when you save; the command is checked against the policy when `ibmi.actions.run` expands it. Local config only: no approval prompt, not refused under a read-only policy.",
+    "params": {
+      "action": "The action: `name`, `command` (CL or shell text with `&` variables; several CL commands on separate lines) and `environment` (`ile`, `qsh` or `pase`) are required. Optional: `type` (`member`, `streamfile`, `object`, `file`), `extensions` (member types or file extensions, or `GLOBAL`), `deployFirst`, `postDownload` (remote paths to copy back), `runOnProtected` (stored, not enforced), `outputToFile` (local file for the command output)."
+    },
+    "returns": "The text `Action <name> saved`.",
+    "example": {
+      "ask": "Save an action that compiles an RPGLE member into APPLIB with debug view *ALL.",
+      "arguments": {
+        "action": {
+          "name": "Compile RPGLE into APPLIB",
+          "type": "member",
+          "environment": "ile",
+          "extensions": ["RPGLE"],
+          "command": "CRTBNDRPG PGM(APPLIB/&OPENMBR) SRCFILE(&OPENLIB/&OPENSPF) SRCMBR(&OPENMBR) OPTION(*EVENTF) DBGVIEW(*ALL)"
+        }
+      },
+      "result": "Action Compile RPGLE into APPLIB saved"
+    },
+    "notes": [
+      "Do not reuse a built-in action's name: `ibmi.actions.run` finds the built-in first."
+    ],
+    "related": ["ibmi.actions.run", "ibmi.actions.delete"]
+  },
+  "ibmi.actions.delete": {
+    "summary": "Delete a custom action by name.",
+    "details": "Removes a saved action from `config.json`. Built-in actions cannot be deleted; a name that matches none of the saved actions does nothing. Local config only; no approval prompt.",
+    "params": {
+      "name": "Name of the custom action to delete."
+    },
+    "returns": "The text `Action <name> deleted`.",
+    "example": {
+      "ask": "Delete my 'Compile RPGLE into APPLIB' action.",
+      "arguments": { "name": "Compile RPGLE into APPLIB" },
+      "result": "Action Compile RPGLE into APPLIB deleted"
+    },
+    "related": ["ibmi.actions.list"]
+  },
+  "ibmi.resolve.path": {
+    "summary": "Tell whether a source member or IFS path exists, and what it is.",
+    "details": "A path that starts with `/` is an IFS path: the server tests it with `test -d` and `test -e` in PASE and reports a directory or stream file. Anything else is a member path `LIB/FILE/MEMBER` (a `.TYPE` suffix is allowed and ignored; with four parts the first is ignored); the member's details are read from the system. Read only.\n\nLibrary and path allow and deny lists of the policy apply to the path.",
+    "params": {
+      "path": "IFS path such as `/home/DEVUSER/project/orders.rpgle`, or member path such as `MYLIB/QRPGLESRC/ORDERS` or `MYLIB/QRPGLESRC/ORDERS.RPGLE`.",
+      "connectionName": "Saved connection to look on. Default: the active session."
+    },
+    "returns": "For IFS: `type: \"ifs\"`, `exists`, `kind` (`directory`, `streamfile` or `unknown`) and `path`. For a member: `type: \"member\"`, `exists` and `details` with `library`, `file`, `name`, `extension` (source type) and `text`, read from `QSYS2.SYSPARTITIONSTAT`.",
+    "example": {
+      "ask": "Does MYLIB/QRPGLESRC/ORDERS exist?",
+      "arguments": { "path": "MYLIB/QRPGLESRC/ORDERS" },
+      "result": "{\n  \"type\": \"member\",\n  \"exists\": true,\n  \"details\": { \"library\": \"MYLIB\", \"file\": \"QRPGLESRC\", \"name\": \"ORDERS\", \"extension\": \"RPGLE\", \"text\": \"Order entry\" }\n}"
+    },
+    "notes": [
+      "A member path with fewer than three parts fails with `Member path should be LIB/FILE/MEMBER(.ext)`."
+    ],
+    "related": ["ibmi.source.resolve", "ibmi.ifs.stat", "ibmi.qsys.members.list"]
+  },
+  "ibmi.system.info": {
+    "summary": "Read a summary of the IBM i: release, PTF groups, your authorities, system values, PASE and installed tools.",
+    "details": "Read only. Each section is read separately, and a section that fails is reported under `errors` while the others still come back.\n- `os`: release, host name, CPUs and memory from `SYSIBMADM.ENV_SYS_INFO`, plus storage and job counts from `QSYS2.SYSTEM_STATUS_INFO`.\n- `ptfGroups`: one row per PTF group from `QSYS2.GROUP_PTF_INFO`, with the newest level known and the level installed.\n- `authorities`: the signed-on user's class, special authorities, group profiles and status from `QSYS2.USER_INFO`.\n- `systemValues`: values from `QSYS2.SYSTEM_VALUE_INFO`, limited to a fixed allow-list (security, locale, date and time, library list, model and IPL values).\n- `pase` and `tools`: one fixed PASE script that reports `uname`, a few environment variables, and where `pfgrep`, `openssl`, `git`, `bash`, `python3`, `node`, `java` and the Mapepire server are installed.\n\nUseful before an agent relies on a tool being present, or to check whether Mapepire is installed.",
+    "params": {
+      "connectionName": "Saved connection to read. Default: the active session.",
+      "sections": "Sections to return, any of `os`, `ptfGroups`, `authorities`, `systemValues`, `pase`, `tools`. Default: all.",
+      "systemValues": "System values to read. Default: the whole allow-list. A name outside it is refused with the list of allowed names.",
+      "ptfGroupLimit": "Most PTF groups to return. Default 100, range 1 to 1000. A longer list is marked `truncated`."
+    },
+    "returns": "`sections`, then one object per requested section (`os`, `ptfGroups`, `authorities`, `systemValues` with `values` and `notReturned`, `pase`, `tools`), and `errors` keyed by section when any failed.",
+    "example": {
+      "ask": "What release is DEV400 on, and is Mapepire installed?",
+      "arguments": { "connectionName": "DEV400", "sections": ["os", "tools"] },
+      "result": "{\n  \"sections\": [\"os\", \"tools\"],\n  \"os\": { \"osName\": \"IBM i\", \"release\": \"7.5\", \"hostName\": \"DEV400\", \"totalCpus\": 2 },\n  \"tools\": {\n    \"pfgrep\": \"/QOpenSys/pkgs/bin/pfgrep\",\n    \"git\": \"/QOpenSys/pkgs/bin/git\",\n    \"java\": \"/QOpenSys/usr/bin/java\",\n    \"mapepire-server\": \"/QOpenSys/pkgs/lib/mapepire/mapepire-server.jar\"\n  }\n}"
+    },
+    "notes": [
+      "A tool reported as `null` was not found on the PATH or under `/QOpenSys/pkgs/bin`."
+    ],
+    "related": ["ibmi.session.bootstrap", "ibmi.session.status"]
+  }
+}

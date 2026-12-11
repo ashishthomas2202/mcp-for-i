@@ -31,8 +31,8 @@ Read these references as needed:
 ## Minimal Preflight Sequence
 ```json
 {"tool":"ibmi.connections.list","arguments":{}}
-{"tool":"ibmi.connect","arguments":{"name":"Prism PCR image"}}
-{"tool":"ibmi.session.status","arguments":{"connectionName":"Prism PCR image"}}
+{"tool":"ibmi.connect","arguments":{"name":"DEV400"}}
+{"tool":"ibmi.session.status","arguments":{"connectionName":"DEV400"}}
 ```
 
 ## Completion Checklist

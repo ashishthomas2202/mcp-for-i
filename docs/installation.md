@@ -63,7 +63,7 @@ If you run from source, use:
 ```json
 {
   "command": "node",
-  "args": ["C:/Users/pgmashish/projects/mcp/mcp-for-i/dist/index.js"]
+  "args": ["/path/to/mcp-for-i/dist/index.js"]
 }
 ```
 

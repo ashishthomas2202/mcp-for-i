@@ -1,0 +1,341 @@
+{
+  "ibmi.audit.list": {
+    "summary": "Read records from the local audit log of tool calls, newest first.",
+    "details": "Reads the audit log on your PC (`tool-audit.jsonl` in the `audit` folder of the mcp-for-i config directory, or `MCP_FOR_I_AUDIT_LOG_PATH`). Nothing is sent to the IBM i.\n\nAll filters are combined. Lines that are not valid records are skipped and counted in `skippedLines`; use [ibmi.audit.verify](tool:ibmi.audit.verify) to see whether that means tampering.\n\nRead-only: it runs under every policy profile and never asks for approval. See [Audit trail](guide:audit-trail).",
+    "params": {
+      "limit": "Most records to return. Default 200, allowed 1 to 5000.",
+      "tool": "Only records for this tool name, exact match, for example `ibmi.cl.run`.",
+      "status": "Only records with this outcome: `ok` or `error`. A call refused by the policy or declined by the person is recorded as `error`.",
+      "connectionName": "Only records for this connection name, exact match. This is a filter on the log, not the connection to use.",
+      "correlationId": "Only the record with this correlation ID (one per tool call).",
+      "since": "Only records at or after this time. Any date-time JavaScript can parse, for example `2026-12-01T00:00:00Z`. A value that cannot be parsed is ignored."
+    },
+    "returns": "`records` (newest first, each with `seq`, `at`, `tool`, `status`, `connectionName`, `approve`, `approvedBy`, `durationMs`, `correlationId`, redacted `args`, `error`, `resultSummary`, `prevHash`, `hash`), `total` matching records, the `limit` used and `skippedLines`.",
+    "example": {
+      "ask": "Show me every failed tool call on DEV400 since this morning.",
+      "arguments": { "status": "error", "connectionName": "DEV400", "since": "2026-12-11T06:00:00Z", "limit": 50 },
+      "result": "{\n  \"records\": [\n    { \"seq\": 412, \"at\": \"2026-12-11T09:14:02.511Z\", \"tool\": \"ibmi.cl.run\", \"status\": \"error\",\n      \"connectionName\": \"DEV400\", \"args\": { \"command\": \"DLTLIB LIB(APPLIB)\" },\n      \"error\": \"Operation 'cl.run' was not confirmed by the user, so it did not run.\" }\n  ],\n  \"total\": 1, \"limit\": 50, \"skippedLines\": 0\n}"
+    },
+    "notes": [
+      "Arguments are stored after secret redaction, so a password inside a CL command shows as `***REDACTED***`.",
+      "Results of tool calls are not stored, only a short summary."
+    ],
+    "related": ["ibmi.audit.verify", "ibmi.audit.export", "ibmi.audit.purge"]
+  },
+  "ibmi.audit.verify": {
+    "summary": "Check that the local audit log has not been edited, truncated or reordered.",
+    "details": "Recomputes the hash chain of the audit log and compares it with the signed anchor file.\n\n- Each new record (version 2) is signed with HMAC-SHA256 using a per-install key (`tool-audit.key`) over the previous record's hash and the record itself, and carries a sequence number.\n- The anchor file (`tool-audit.anchor.json`, also signed) holds the first record hash, the last sequence number, the last hash and the record count.\n\nVerify reports: edited records (`hash mismatch`), broken links (`prevHash mismatch`), `sequence gap`, records removed from the start or end, a changed record count, unparseable lines, a missing or modified anchor, a missing key, records signed with a different key, and every time the anchor had to be rebuilt. Records from older versions (version 1, unkeyed) are checked with the old algorithm and shown as a `legacy` segment.\n\nThe check runs under the audit lock so the log and the anchor are read together. Read-only: runs under every profile, never asks.",
+    "params": {},
+    "returns": "`ok` (true when nothing failed), `records`, `failures`, `details` (up to 50 `{ id, reason }` items), `keyedRecords`, `legacyRecords`, `unparseableLines`, `segments`, `headHash` and a summary of the `anchor` including `lastPurge`.",
+    "example": {
+      "ask": "Has anyone tampered with the mcp-for-i audit log?",
+      "arguments": {},
+      "result": "{\n  \"ok\": true, \"records\": 1288, \"failures\": 0, \"details\": [],\n  \"keyedRecords\": 1288, \"legacyRecords\": 0, \"unparseableLines\": 0,\n  \"segments\": [{ \"type\": \"keyed\", \"records\": 1288, \"failures\": 0 }],\n  \"anchor\": { \"records\": 1288, \"firstSeq\": 1, \"lastSeq\": 1288, \"lastPurge\": null }\n}"
+    },
+    "notes": [
+      "Anyone who can read `tool-audit.key` can rewrite the log and re-sign it; export copies to separate storage when the evidence matters.",
+      "Losing or replacing the key file makes existing keyed records unverifiable."
+    ],
+    "related": ["ibmi.audit.list", "ibmi.audit.export", "ibmi.compliance.report.generate"]
+  },
+  "ibmi.audit.export": {
+    "summary": "Write audit records to a file on your PC as JSON Lines, JSON or CSV.",
+    "details": "Selects records with the same filters as [ibmi.audit.list](tool:ibmi.audit.list) and writes them oldest first to `outputPath`. An existing file is overwritten and missing folders are created.\n\n- `jsonl` (default): one full record per line, the same form as the log itself.\n- `json`: one array of full records.\n- `csv`: columns `id, at, tool, status, connectionName, approve, durationMs, correlationId, argsHash, prevHash, hash, error, approvedBy`. Arguments are not included, only their hash. Cells that start with `=`, `+`, `-` or `@` are prefixed with `'` so spreadsheets do not run them as formulas.\n\nThe path must be inside the allowed local roots (by default the working directory and your home directory); the mcp-for-i config directory and credential folders are always refused. Nothing changes on the IBM i, so the policy profile does not block it and it asks for no approval. It is marked destructive because it can overwrite a local file.",
+    "params": {
+      "outputPath": "Local file to write. Must be inside the allowed local roots. Required.",
+      "format": "`jsonl` (default), `json` or `csv`.",
+      "limit": "Most records to export, newest first before the order is reversed. Default 5000, which is also the maximum.",
+      "tool": "Only records for this tool name.",
+      "status": "Only `ok` or only `error` records.",
+      "connectionName": "Only records for this connection name.",
+      "correlationId": "Only the record with this correlation ID.",
+      "since": "Only records at or after this date-time. A value that cannot be parsed is ignored."
+    },
+    "returns": "`ok`, the resolved `outputPath`, `format`, the number of records `exported`, `skippedLines` and `sourcePath` (the audit log that was read).",
+    "example": {
+      "ask": "Export this month's audit records for DEV400 to a CSV in my project folder.",
+      "arguments": { "outputPath": "C:/Users/devuser/project/audit-2026-12.csv", "format": "csv", "connectionName": "DEV400", "since": "2026-12-01T00:00:00Z" },
+      "result": "{ \"ok\": true, \"outputPath\": \"C:\\\\Users\\\\devuser\\\\project\\\\audit-2026-12.csv\", \"format\": \"csv\", \"exported\": 214, \"skippedLines\": 0 }"
+    },
+    "notes": [
+      "More than 5000 matching records cannot be exported in one call; narrow with `since` and export in parts.",
+      "A `jsonl` export keeps the hashes but is not verified on its own; run ibmi.audit.verify on the live log."
+    ],
+    "related": ["ibmi.audit.list", "ibmi.audit.verify", "ibmi.compliance.report.generate"]
+  },
+  "ibmi.audit.purge": {
+    "summary": "Remove audit records older than a given time, or preview how many would go.",
+    "details": "Removes every record whose timestamp is before `before` and rewrites the log under the audit lock. Records that remain are not changed or re-signed: the signed anchor is moved to the new first record and keeps a `lastPurge` entry (when, cutoff, how many), which [ibmi.audit.verify](tool:ibmi.audit.verify) reports. Unparseable lines are kept, as evidence.\n\n`dryRun` defaults to **false**: without it, records are removed. Always preview first.\n\nApproval (outside a dry run): the policy of the active connection decides.\n- `guarded` with `approvalMode` `prompt`: the person is asked every time, with no \"allow for this session\" option.\n- `guarded` with `agent`: `approve: true` is enough.\n- `guarded` with `host`: `audit.purge` is in the default `alwaysConfirm`, so the person is asked.\n- `read-only` and `power-user`: `approve: true` is required.\n\nThe log is on your PC, so the `read-only` profile does not block a purge that has `approve: true`. The purge call itself is recorded after it runs.",
+    "params": {
+      "before": "Cutoff date-time; records strictly older are removed. Required. Must parse, for example `2026-06-01T00:00:00Z`.",
+      "dryRun": "When true, only count what would be removed. Default false.",
+      "approve": "Only used outside `guarded` prompt and host mode: under `guarded` with `approvalMode` `agent`, and under `read-only` or `power-user`, a real purge needs `approve: true`. Ignored when the person is asked."
+    },
+    "returns": "`ok`, `dryRun`, the normalized `before`, `total` records before the purge, `purged`, `remaining` and `skippedLines`.",
+    "example": {
+      "ask": "How many audit records older than June would a purge remove? Don't delete anything yet.",
+      "arguments": { "before": "2026-06-01T00:00:00Z", "dryRun": true },
+      "result": "{ \"ok\": true, \"dryRun\": true, \"before\": \"2026-06-01T00:00:00.000Z\", \"total\": 5120, \"purged\": 3310, \"remaining\": 1810, \"skippedLines\": 0 }"
+    },
+    "notes": [
+      "With no active connection the default guarded policy applies, so the person is asked.",
+      "Export the records you are about to purge first if you need to keep them."
+    ],
+    "related": ["ibmi.audit.export", "ibmi.audit.verify", "ibmi.audit.list"]
+  },
+  "ibmi.journal.objects.list": {
+    "summary": "List the journals and journal receivers in a library.",
+    "details": "Runs `QSYS2.OBJECT_STATISTICS` for the library with the given object types (`*ALLSIMPLE` detail). Read-only: runs under every profile and never asks. `allowLibraries` and `denyLibraries` apply to `library`.",
+    "params": {
+      "library": "Library to list. Required.",
+      "types": "Object types to include. Default `[\"*JRN\", \"*JRNRCV\"]`. Values are uppercased and may contain only `*`, letters and digits.",
+      "connectionName": "Saved connection to use. Defaults to the active connection."
+    },
+    "returns": "An array of objects, each with `library`, `name`, `type`, `text` and `attribute`.",
+    "example": {
+      "ask": "Which journals and receivers are in APPLIB?",
+      "arguments": { "library": "APPLIB", "connectionName": "DEV400" },
+      "result": "[\n  { \"library\": \"APPLIB\", \"name\": \"APPJRN\", \"type\": \"*JRN\", \"text\": \"Application journal\", \"attribute\": \"\" },\n  { \"library\": \"APPLIB\", \"name\": \"APPRCV0001\", \"type\": \"*JRNRCV\", \"text\": \"\", \"attribute\": \"\" }\n]"
+    },
+    "related": ["ibmi.journal.entries.query", "ibmi.journal.create", "ibmi.journal.receivers.retention"]
+  },
+  "ibmi.journal.entries.query": {
+    "summary": "Read journal entries from a journal, newest first, with optional filters.",
+    "details": "Uses the `QSYS2.DISPLAY_JOURNAL` table function. All filters are applied on the IBM i before the row limit, so the limit never hides a matching entry.\n\n- Without `sinceSequence` or `sinceTimestamp`, only the attached receiver is searched (the table function's default). With either, the whole receiver chain (`*CURCHAIN`) is searched from that point.\n- If `DISPLAY_JOURNAL` fails, or `objectLibrary` is given without `objectName`, it falls back to `DSPJRN ... OUTPUT(*OUTFILE) OUTFILFMT(*TYPE5)` into a temporary file in `QTEMP` and filters that with SQL.\n\nEach entry is normalized to the same fields. The entry data itself (record images) is not returned. Read-only: runs under every profile and never asks. The connection's user needs authority to the journal and its receivers.",
+    "params": {
+      "journalLibrary": "Library of the journal. Required.",
+      "journal": "Journal name. Required.",
+      "objectLibrary": "Only entries for objects in this library.",
+      "objectName": "Only entries for this object. Uses `objectLibrary`, or `*LIBL` when that is not given.",
+      "objectType": "Object type for the object filter. Default `*FILE`, which also selects all members.",
+      "journalCode": "Only this journal code, one to four letters or digits, for example `R` (record) or `F` (file).",
+      "entryType": "Only this entry type, for example `UP` (update) or `DL` (delete).",
+      "userName": "Only entries made by this user profile.",
+      "jobName": "Only entries from this job: a qualified `number/user/name` or just the job name.",
+      "programName": "Only entries made by this program.",
+      "limit": "Most entries to return. Default 200, allowed 1 to 5000.",
+      "sinceSequence": "Only entries with this sequence number or higher.",
+      "sinceTimestamp": "Only entries at or after this time. With a zone (`Z` or `+01:00`) it is converted to system time; without a zone (`2026-12-11 08:00:00`) it is read as system local time.",
+      "connectionName": "Saved connection to use. Defaults to the active connection."
+    },
+    "returns": "An array of entries, newest first, each with `source`, `sequence`, `timestamp`, `journalCode`, `entryType`, `objectLibrary`, `objectName`, `objectType`, `jobName`, `userName` and `programName`.",
+    "example": {
+      "ask": "Who deleted records from APPLIB/ORDERS today?",
+      "arguments": { "journalLibrary": "APPLIB", "journal": "APPJRN", "objectLibrary": "APPLIB", "objectName": "ORDERS", "journalCode": "R", "entryType": "DL", "sinceTimestamp": "2026-12-11 00:00:00", "limit": 100 },
+      "result": "[\n  { \"source\": \"journal\", \"sequence\": 88213, \"timestamp\": \"2026-12-11 10:02:17.104532\", \"journalCode\": \"R\",\n    \"entryType\": \"DL\", \"objectLibrary\": \"APPLIB\", \"objectName\": \"ORDERS\", \"objectType\": \"*QDDS\",\n    \"jobName\": \"QPADEV0004\", \"userName\": \"DEVUSER\", \"programName\": \"ORD500\" }\n]"
+    },
+    "notes": [
+      "To read the security audit journal use ibmi.qaudjrn.events.query, which adds a summary."
+    ],
+    "related": ["ibmi.qaudjrn.events.query", "ibmi.journal.objects.list", "ibmi.journal.startPf"]
+  },
+  "ibmi.journal.create": {
+    "summary": "Create a journal and attach it to an existing journal receiver.",
+    "details": "Runs `CRTJRN JRN(library/journal) JRNRCV(receiverLibrary/receiver)` through `QCMDEXC`, with a 45 second timeout. Create the receiver first with [ibmi.journal.receiver.create](tool:ibmi.journal.receiver.create). All names are checked as IBM i object names.\n\nPolicy: a `qsys.write` operation. Refused under the `read-only` profile and when `readOnlyMode` is on. Under `guarded` the person is asked (prompt mode), `approve: true` is needed (agent mode), or in host mode it runs unless `trustedLibraries` is set and a library is outside it. `allowLibraries`/`denyLibraries` apply to `library` and `receiverLibrary`. The command is not checked against `allowCommands`/`denyCommands`.",
+    "params": {
+      "library": "Library for the new journal. Required.",
+      "journal": "Name of the new journal. Required.",
+      "receiverLibrary": "Library of the receiver to attach. Required.",
+      "receiver": "Name of the existing receiver to attach. Required.",
+      "connectionName": "Saved connection to use. Defaults to the active connection.",
+      "approve": "Only used when the connection's `approvalMode` is `agent`. Ignored in `prompt` mode (the person is asked) and in host mode."
+    },
+    "returns": "`ok`, the `command` that ran, and `code`, `stdout`, `stderr`. A failure returns an error with the first line of the IBM i message.",
+    "example": {
+      "ask": "Create journal APPJRN in APPLIB using receiver APPRCV0001.",
+      "arguments": { "library": "APPLIB", "journal": "APPJRN", "receiverLibrary": "APPLIB", "receiver": "APPRCV0001", "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"command\": \"CRTJRN JRN(APPLIB/APPJRN) JRNRCV(APPLIB/APPRCV0001)\", \"code\": 0, \"stdout\": \"\", \"stderr\": \"\" }"
+    },
+    "related": ["ibmi.journal.receiver.create", "ibmi.journal.startPf", "ibmi.journal.objects.list"]
+  },
+  "ibmi.journal.receiver.create": {
+    "summary": "Create a journal receiver.",
+    "details": "Runs `CRTJRNRCV JRNRCV(library/receiver) THRESHOLD(n)` through `QCMDEXC`, with a 45 second timeout.\n\nPolicy: a `qsys.write` operation. Refused under the `read-only` profile and when `readOnlyMode` is on; under `guarded` it asks or needs `approve` as for other library writes (see [Safety](guide:safety)). `allowLibraries`/`denyLibraries` apply. The command is not checked against `allowCommands`/`denyCommands`.",
+    "params": {
+      "library": "Library for the receiver. Required.",
+      "receiver": "Receiver name, for example `APPRCV0001`. Required.",
+      "threshold": "Storage threshold in kilobytes (the `THRESHOLD` parameter). Default 1000000, allowed 1 to 1000000000.",
+      "connectionName": "Saved connection to use. Defaults to the active connection.",
+      "approve": "Only used when the connection's `approvalMode` is `agent`. Ignored in `prompt` mode (the person is asked) and in host mode."
+    },
+    "returns": "`ok`, the `command` that ran, and `code`, `stdout`, `stderr`.",
+    "example": {
+      "ask": "Create a journal receiver APPRCV0001 in APPLIB.",
+      "arguments": { "library": "APPLIB", "receiver": "APPRCV0001", "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"command\": \"CRTJRNRCV JRNRCV(APPLIB/APPRCV0001) THRESHOLD(1000000)\", \"code\": 0 }"
+    },
+    "related": ["ibmi.journal.create", "ibmi.journal.receiver.change"]
+  },
+  "ibmi.journal.receiver.change": {
+    "summary": "Attach a different, existing receiver to a journal.",
+    "details": "Runs `CHGJRN JRN(journalLibrary/journal) JRNRCV(receiverLibrary/receiver)` through `QCMDEXC`, with a 45 second timeout. The previous receiver is detached and can later be saved and deleted.\n\nThe receiver must be a real name: special values such as `*GEN` are refused, so create the new receiver first with [ibmi.journal.receiver.create](tool:ibmi.journal.receiver.create).\n\nPolicy: a `qsys.write` operation, handled like the other journal writes. The command is not checked against `allowCommands`/`denyCommands`.",
+    "params": {
+      "journalLibrary": "Library of the journal. Required.",
+      "journal": "Journal name. Required.",
+      "receiverLibrary": "Library of the receiver to attach. Required.",
+      "receiver": "Name of the receiver to attach. Required.",
+      "connectionName": "Saved connection to use. Defaults to the active connection.",
+      "approve": "Only used when the connection's `approvalMode` is `agent`. Ignored in `prompt` mode (the person is asked) and in host mode."
+    },
+    "returns": "`ok`, the `command` that ran, and `code`, `stdout`, `stderr`.",
+    "example": {
+      "ask": "Switch APPJRN to the new receiver APPRCV0002.",
+      "arguments": { "journalLibrary": "APPLIB", "journal": "APPJRN", "receiverLibrary": "APPLIB", "receiver": "APPRCV0002", "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"command\": \"CHGJRN JRN(APPLIB/APPJRN) JRNRCV(APPLIB/APPRCV0002)\", \"code\": 0 }"
+    },
+    "related": ["ibmi.journal.receiver.create", "ibmi.journal.receivers.retention"]
+  },
+  "ibmi.journal.receivers.retention": {
+    "summary": "Find detached journal receivers older than a number of days and, when asked, delete them.",
+    "details": "Reads `QSYS2.JOURNAL_RECEIVER_INFO` for the journal. A receiver is a candidate when it has a detach timestamp at or before now minus `retentionDays`. The attached receiver is never a candidate.\n\n`dryRun` defaults to **true**: the call only lists candidates. Only an explicit `dryRun: false` deletes, running `DLTJRNRCV JRNRCV(lib/name) DLTOPT(*IGNINQMSG)` for each candidate up to `maxDeletes`.\n\n> `DLTOPT(*IGNINQMSG)` deletes a receiver even when the system would ask whether it has been saved. Make sure receivers are saved before you run a real delete.\n\nApproval for a real delete: under `guarded` the person is asked every time (`journal.receivers.delete`, no session allowance; in host mode it is in `alwaysConfirm`), and in prompt mode a second `qsys.write` approval follows. Under `guarded` with `agent` mode, and under `read-only` or `power-user`, `approve: true` is needed. The deletes are then refused under `read-only` and `readOnlyMode`. The dry run works under every profile.",
+    "params": {
+      "journalLibrary": "Library of the journal. Required.",
+      "journal": "Journal name. Required.",
+      "retentionDays": "Keep receivers detached fewer than this many days. Required; allowed 1 to 36500.",
+      "maxDeletes": "Most receivers to delete (or list) in one call. Default 50, allowed 1 to 500.",
+      "dryRun": "When true (the default), only list candidates. Set false to delete.",
+      "connectionName": "Saved connection to use. Defaults to the active connection.",
+      "approve": "Needed for `dryRun: false` under `guarded` with `approvalMode` `agent`, and under `read-only` or `power-user`. Ignored when the person is asked."
+    },
+    "returns": "Dry run: `ok`, `dryRun`, `retentionDays`, `maxDeletes`, `totalCandidates` and `candidates` (`receiverLibrary`, `receiver`, `attachTimestamp`, `detachTimestamp`). Real run: `deleted`, one item per receiver with `ok` and `error`.",
+    "example": {
+      "ask": "Which receivers of APPLIB/APPJRN have been detached for more than 30 days? Just list them.",
+      "arguments": { "journalLibrary": "APPLIB", "journal": "APPJRN", "retentionDays": 30, "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"dryRun\": true, \"retentionDays\": 30, \"maxDeletes\": 50, \"totalCandidates\": 2,\n  \"candidates\": [\n    { \"receiverLibrary\": \"APPLIB\", \"receiver\": \"APPRCV0001\", \"detachTimestamp\": \"2026-10-02 23:00:04.000000\" },\n    { \"receiverLibrary\": \"APPLIB\", \"receiver\": \"APPRCV0002\", \"detachTimestamp\": \"2026-10-30 23:00:03.000000\" }\n  ] }"
+    },
+    "notes": [
+      "The receiver libraries come from the system, so `allowLibraries`/`denyLibraries` are checked for `journalLibrary` only.",
+      "`DLTJRNRCV` is not checked against `allowCommands`/`denyCommands`."
+    ],
+    "related": ["ibmi.journal.receiver.change", "ibmi.journal.objects.list"]
+  },
+  "ibmi.journal.startPf": {
+    "summary": "Start journaling a physical file to a journal.",
+    "details": "Runs `STRJRNPF FILE(library/file) JRN(journalLibrary/journal) IMAGES(images)` through `QCMDEXC`, with a 45 second timeout.\n\nPolicy: a `qsys.write` operation. Refused under `read-only` and `readOnlyMode`; under `guarded` the person is asked (prompt mode), `approve: true` is needed (agent mode), or in host mode it runs unless `trustedLibraries` is set and `library` or `journalLibrary` is outside it. The command is not checked against `allowCommands`/`denyCommands`.",
+    "params": {
+      "library": "Library of the physical file. Required.",
+      "file": "Physical file name. Required.",
+      "journalLibrary": "Library of the journal. Required.",
+      "journal": "Journal name. Required.",
+      "images": "`*BOTH` (default: before and after images) or `*AFTER`.",
+      "connectionName": "Saved connection to use. Defaults to the active connection.",
+      "approve": "Only used when the connection's `approvalMode` is `agent`. Ignored in `prompt` mode (the person is asked) and in host mode."
+    },
+    "returns": "`ok`, the `command` that ran, and `code`, `stdout`, `stderr`.",
+    "example": {
+      "ask": "Start journaling APPLIB/ORDERS to APPLIB/APPJRN with before and after images.",
+      "arguments": { "library": "APPLIB", "file": "ORDERS", "journalLibrary": "APPLIB", "journal": "APPJRN", "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"command\": \"STRJRNPF FILE(APPLIB/ORDERS) JRN(APPLIB/APPJRN) IMAGES(*BOTH)\", \"code\": 0 }"
+    },
+    "related": ["ibmi.journal.endPf", "ibmi.journal.entries.query", "ibmi.journal.create"]
+  },
+  "ibmi.journal.endPf": {
+    "summary": "End journaling of a physical file.",
+    "details": "Runs `ENDJRNPF FILE(library/file)` through `QCMDEXC`, with a 45 second timeout. Changes made after this are no longer journaled.\n\nPolicy: the `journal.end` operation (counted as `qsys.write` for `requireApprovalFor`). Refused under `read-only` and `readOnlyMode`. Under `guarded` the person is asked in prompt mode, `approve: true` is needed in agent mode, and in host mode it always asks because `journal.end` is in the default `alwaysConfirm`. The command is not checked against `allowCommands`/`denyCommands`.",
+    "params": {
+      "library": "Library of the physical file. Required.",
+      "file": "Physical file name. Required.",
+      "connectionName": "Saved connection to use. Defaults to the active connection.",
+      "approve": "Only used when the connection's `approvalMode` is `agent`. Ignored in `prompt` mode (the person is asked) and in host mode."
+    },
+    "returns": "`ok`, the `command` that ran, and `code`, `stdout`, `stderr`.",
+    "example": {
+      "ask": "Stop journaling APPLIB/ORDWORK.",
+      "arguments": { "library": "APPLIB", "file": "ORDWORK", "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"command\": \"ENDJRNPF FILE(APPLIB/ORDWORK)\", \"code\": 0 }"
+    },
+    "notes": ["Ending journaling can break commitment control, replication or recovery that relies on the journal."],
+    "related": ["ibmi.journal.startPf", "ibmi.journal.endIfs"]
+  },
+  "ibmi.journal.startIfs": {
+    "summary": "Start journaling an IFS stream file or directory.",
+    "details": "Runs `STRJRNOBJ OBJ(('path' objectType)) JRN(journalLibrary/journal)` through `QCMDEXC`, with a 45 second timeout. The path must be absolute.\n\nPolicy: a `qsys.write` operation, handled like the other journal writes. `allowPaths`/`denyPaths` apply to `path` and `allowLibraries`/`denyLibraries` to `journalLibrary`. The command is not checked against `allowCommands`/`denyCommands`.",
+    "params": {
+      "path": "Absolute IFS path of the object, for example `/home/DEVUSER/project/data.csv`. Required.",
+      "objectType": "`*STMF` (default) or `*DIR`.",
+      "journalLibrary": "Library of the journal. Required.",
+      "journal": "Journal name. Required.",
+      "connectionName": "Saved connection to use. Defaults to the active connection.",
+      "approve": "Only used when the connection's `approvalMode` is `agent`. Ignored in `prompt` mode (the person is asked) and in host mode."
+    },
+    "returns": "`ok`, the `command` that ran, and `code`, `stdout`, `stderr`. A failure returns an error with the first line of the IBM i message.",
+    "example": {
+      "ask": "Journal the stream file /home/DEVUSER/project/data.csv to APPLIB/APPJRN.",
+      "arguments": { "path": "/home/DEVUSER/project/data.csv", "journalLibrary": "APPLIB", "journal": "APPJRN", "connectionName": "DEV400" }
+    },
+    "notes": [
+      "On IBM i, IFS objects are normally journaled with the `STRJRN` command; if this call returns a CPF error, check the message and consider running `STRJRN` yourself."
+    ],
+    "related": ["ibmi.journal.endIfs", "ibmi.journal.startPf"]
+  },
+  "ibmi.journal.endIfs": {
+    "summary": "End journaling of an IFS stream file or directory.",
+    "details": "Runs `ENDJRNOBJ OBJ(('path' objectType))` through `QCMDEXC`, with a 45 second timeout.\n\nPolicy: the `journal.end` operation. Refused under `read-only` and `readOnlyMode`. Under `guarded` the person is asked in prompt mode, `approve: true` is needed in agent mode, and host mode always asks (`journal.end` is in the default `alwaysConfirm`). `allowPaths`/`denyPaths` apply to `path`. The command is not checked against `allowCommands`/`denyCommands`.",
+    "params": {
+      "path": "Absolute IFS path of the object. Required.",
+      "objectType": "`*STMF` (default) or `*DIR`.",
+      "connectionName": "Saved connection to use. Defaults to the active connection.",
+      "approve": "Only used when the connection's `approvalMode` is `agent`. Ignored in `prompt` mode (the person is asked) and in host mode."
+    },
+    "returns": "`ok`, the `command` that ran, and `code`, `stdout`, `stderr`.",
+    "example": {
+      "ask": "Stop journaling /home/DEVUSER/project/data.csv.",
+      "arguments": { "path": "/home/DEVUSER/project/data.csv", "connectionName": "DEV400" }
+    },
+    "notes": [
+      "On IBM i, IFS journaling is normally ended with the `ENDJRN` command; if this call returns a CPF error, check the message."
+    ],
+    "related": ["ibmi.journal.startIfs", "ibmi.journal.endPf"]
+  },
+  "ibmi.qaudjrn.events.query": {
+    "summary": "Read security audit journal (QSYS/QAUDJRN) entries, newest first, with a summary by code, type and user.",
+    "details": "The same query as [ibmi.journal.entries.query](tool:ibmi.journal.entries.query) with the journal fixed to `QSYS/QAUDJRN`. It adds a summary of the returned entries.\n\nThe connection's user profile needs authority to read `QSYS/QAUDJRN` and its receivers; most profiles do not have it. Without it the call fails with the IBM i message. The journal only holds what security auditing is set to record on the system.\n\nRead-only: runs under every profile and never asks.",
+    "params": {
+      "journalCode": "Only this journal code. Security audit entries use code `T`.",
+      "entryType": "Only this entry type, for example `PW` (password failures), `AF` (authority failures), `CP` (user profile changes) or `DO` (object deleted).",
+      "userName": "Only entries for this user profile.",
+      "jobName": "Only entries from this job: a qualified `number/user/name` or just the job name.",
+      "programName": "Only entries made by this program.",
+      "limit": "Most entries to return. Default 200, allowed 1 to 5000.",
+      "sinceSequence": "Only entries with this sequence number or higher. Searches the whole receiver chain.",
+      "sinceTimestamp": "Only entries at or after this time; with a zone it is converted to system time, without a zone it is system local time. Searches the whole receiver chain.",
+      "connectionName": "Saved connection to use. Defaults to the active connection."
+    },
+    "returns": "`events` (normalized entries as in ibmi.journal.entries.query) and `summary` with `total`, `byCode`, `byEntryType` and `byUser` counts.",
+    "example": {
+      "ask": "Show me failed sign-on attempts since yesterday.",
+      "arguments": { "journalCode": "T", "entryType": "PW", "sinceTimestamp": "2026-12-10T00:00:00Z", "limit": 500 },
+      "result": "{\n  \"events\": [ { \"sequence\": 5541209, \"timestamp\": \"2026-12-11 07:41:55.218840\", \"journalCode\": \"T\",\n    \"entryType\": \"PW\", \"jobName\": \"QZSOSIGN\", \"userName\": \"QUSER\" } ],\n  \"summary\": { \"total\": 1, \"byCode\": { \"T\": 1 }, \"byEntryType\": { \"PW\": 1 }, \"byUser\": { \"QUSER\": 1 } }\n}"
+    },
+    "notes": [
+      "Without a starting point only the attached receiver is searched; give `sinceTimestamp` to look further back."
+    ],
+    "related": ["ibmi.compliance.report.generate", "ibmi.journal.entries.query"]
+  },
+  "ibmi.compliance.report.generate": {
+    "summary": "Build a report that combines the local audit log, its integrity check and QAUDJRN activity, optionally written to a signed file.",
+    "details": "The report covers the period from `sinceTimestamp` (default: the last 24 hours) and contains:\n\n- `audit.verify`: the result of [ibmi.audit.verify](tool:ibmi.audit.verify) on the whole local log.\n- `audit.total`, `returned`, `byStatus`, `byTool`: counts of local audit records in the period.\n- `qaudjrn.returned`, `byCode`, `byEntryType`, `byUser`: counts of `QSYS/QAUDJRN` entries in the period.\n- With `includeRaw`, `raw.auditRecords` and `raw.qaudjrnEvents` as well.\n\nThe `preset` is recorded in the report; all presets currently produce the same content.\n\nWithout `outputPath` the report is returned. With `outputPath` it is written there as JSON (inside the allowed local roots), and with `sign: true` two more files are written: `<outputPath>.sig` (HMAC-SHA256 of the report with your signing key) and `<outputPath>.sha256`.\n\nThe QAUDJRN part needs the same authority as [ibmi.qaudjrn.events.query](tool:ibmi.qaudjrn.events.query); if that query fails, no report is produced. Nothing changes on the IBM i, so no profile blocks it and it asks for no approval; it is marked destructive because it can overwrite local files.",
+    "params": {
+      "preset": "Report label: `phase6_baseline` (default), `qaudjrn_daily` or `journal_retention`. The content does not depend on it.",
+      "sinceTimestamp": "Start of the period. Default: 24 hours ago. Used for both the audit log and QAUDJRN.",
+      "auditLimit": "Most local audit records to read. Default 1000, allowed 1 to 10000 (the audit reader itself stops at 5000).",
+      "qaudLimit": "Most QAUDJRN entries to read. Default 1000, allowed 1 to 10000.",
+      "outputPath": "Local file for the JSON report. When omitted the report is returned instead.",
+      "sign": "When true (and `outputPath` is set), write `.sig` and `.sha256` files next to the report. Default false.",
+      "signingKey": "HMAC key for `sign`. Prefer leaving it out and setting `MCP_FOR_I_EVIDENCE_SIGNING_KEY` in the server's environment, so the key never passes through the agent. Redacted in the audit log.",
+      "includeRaw": "When true, include the raw audit records and QAUDJRN entries. Default false.",
+      "connectionName": "Saved connection to use for the QAUDJRN query. Defaults to the active connection."
+    },
+    "returns": "Without `outputPath`: the report (`source`, `preset`, `generatedAt`, `sinceTimestamp`, `audit`, `qaudjrn`, optional `raw`). With `outputPath`: `ok`, `preset`, `outputPath`, `signed`, and when signed `signaturePath`, `digestPath` and `signature`.",
+    "example": {
+      "ask": "Make today's compliance report for DEV400 and save it signed in my project folder.",
+      "arguments": { "outputPath": "C:/Users/devuser/project/compliance-2026-12-11.json", "sign": true, "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"preset\": \"phase6_baseline\", \"outputPath\": \"C:\\\\Users\\\\devuser\\\\project\\\\compliance-2026-12-11.json\",\n  \"signed\": true, \"signaturePath\": \"...compliance-2026-12-11.json.sig\", \"digestPath\": \"...compliance-2026-12-11.json.sha256\" }"
+    },
+    "notes": [
+      "`sign: true` without `outputPath` is ignored; the report is returned unsigned.",
+      "The signature proves the file was not changed only to someone who holds the same key."
+    ],
+    "related": ["ibmi.audit.verify", "ibmi.qaudjrn.events.query", "ibmi.audit.export"]
+  }
+}
