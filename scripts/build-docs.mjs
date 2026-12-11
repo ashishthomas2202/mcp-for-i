@@ -24,7 +24,7 @@ const src = path.join(root, "docs-src");
 const out = path.join(root, "site");
 const strict = process.argv.includes("--strict");
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-const REPO = String(pkg.homepage || "").replace(/#.*$/, "").replace(/\/$/, "");
+const REPO = String(pkg.repository?.url || pkg.repository || "").replace(/^git\+/, "").replace(/\.git$/, "").replace(/\/$/, "");
 /** The branch the "edit this page" links open. */
 const BRANCH = process.env.DOCS_BRANCH || "main";
 const NPM = `https://www.npmjs.com/package/${pkg.name}`;

@@ -4,7 +4,11 @@
 
 ## Documentation
 
-The full documentation (guides for every area and a reference of every tool and parameter) is a static site built from this repository:
+**Read the documentation at https://ashishthomas2202.github.io/mcp-for-i/**
+
+It has guides for every area, a reference of every tool and parameter, and a [changelog](https://ashishthomas2202.github.io/mcp-for-i/changelog.html) for each version.
+
+The site is built from this repository. To build it yourself:
 
 ```bash
 npm run docs:build
@@ -110,13 +114,13 @@ npm i -g mcp-for-i@latest
 Install a specific version:
 
 ```bash
-npm i -g mcp-for-i@0.1.1
+npm i -g mcp-for-i@0.8.0
 ```
 
 Rollback example:
 
 ```bash
-npm i -g mcp-for-i@0.1.0
+npm i -g mcp-for-i@0.7.0
 ```
 
 Check current installed version:
@@ -274,7 +278,9 @@ Source-date reads use an ephemeral `QTEMP` alias in the same database job. If th
 
 - Main repo: [ashishthomas2202/mcp-for-i](https://github.com/ashishthomas2202/mcp-for-i)
 - Skills repo: [ashishthomas2202/mcp-for-i-skills](https://github.com/ashishthomas2202/mcp-for-i-skills)
-- Docs: `docs/`
+- Documentation: https://ashishthomas2202.github.io/mcp-for-i/
+- Changelog: https://ashishthomas2202.github.io/mcp-for-i/changelog.html
+- npm: [mcp-for-i](https://www.npmjs.com/package/mcp-for-i)
 - Full capability guide: `docs/capabilities.md`
 
 ## License

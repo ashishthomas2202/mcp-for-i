@@ -4,7 +4,7 @@
   "private": false,
   "description": "Local MCP server and control plane for IBM i workflows",
   "type": "module",
-  "homepage": "https://github.com/ashishthomas2202/mcp-for-i",
+  "homepage": "https://ashishthomas2202.github.io/mcp-for-i/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ashishthomas2202/mcp-for-i.git"
