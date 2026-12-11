@@ -301,7 +301,10 @@ test("dataqueue.receive with remove=true goes through the write gate", async () 
 
 test("journal.receivers.retention defaults to a dry run", async () => {
   const { conn, calls } = fakeConn({
-    runSQL: () => [{ JOURNAL_RECEIVER_LIBRARY: "MYLIB", JOURNAL_RECEIVER: "RCV0001", DETACH_TIMESTAMP: "2020-01-01 00:00:00" }]
+    runSQL: () => [
+      { JOURNAL_RECEIVER_LIBRARY: "MYLIB", JOURNAL_RECEIVER_NAME: "RCV0001", DETACH_TIMESTAMP: "2020-01-01 00:00:00", SAVE_TIMESTAMP: "2020-01-02 00:00:00" },
+      { JOURNAL_RECEIVER_LIBRARY: "MYLIB", JOURNAL_RECEIVER_NAME: "RCV0002", DETACH_TIMESTAMP: "2020-02-01 00:00:00", SAVE_TIMESTAMP: null }
+    ]
   });
   const response = data(await handleTool(context(conn), "ibmi.journal.receivers.retention", {
     journalLibrary: "MYLIB",
@@ -310,8 +313,50 @@ test("journal.receivers.retention defaults to a dry run", async () => {
     approve: true
   }));
   assert.equal(response.dryRun, true);
-  assert.equal(response.candidates.length, 1);
+  // Only the saved receiver is a candidate; the one never saved is named apart.
+  assert.deepEqual(response.candidates.map(c => c.receiver), ["RCV0001"]);
+  assert.deepEqual(response.skippedUnsaved.map(c => c.receiver), ["RCV0002"]);
   assert.equal(calls.sql.some(sql => sql.includes("DLTJRNRCV")), false);
+});
+
+test("journal.receivers.retention deletes saved receivers only, unless unsaved ones are asked for", async () => {
+  const rows = [
+    { JOURNAL_RECEIVER_LIBRARY: "MYLIB", JOURNAL_RECEIVER_NAME: "RCV0001", DETACH_TIMESTAMP: "2020-01-01 00:00:00", SAVE_TIMESTAMP: "2020-01-02 00:00:00" },
+    { JOURNAL_RECEIVER_LIBRARY: "MYLIB", JOURNAL_RECEIVER_NAME: "RCV0002", DETACH_TIMESTAMP: "2020-02-01 00:00:00", SAVE_TIMESTAMP: null }
+  ];
+  const run = async extra => {
+    const { conn, calls } = fakeConn({ runSQL: sql => (/journal_receiver_info/i.test(sql) ? rows : []) });
+    await handleTool(context(conn), "ibmi.journal.receivers.retention", { journalLibrary: "MYLIB", journal: "MYJRN", retentionDays: 30, dryRun: false, approve: true, ...extra });
+    return calls.sql.filter(sql => sql.includes("DLTJRNRCV"));
+  };
+  const saved = await run({});
+  assert.equal(saved.length, 1);
+  assert.match(saved[0], /DLTJRNRCV JRNRCV\(MYLIB\/RCV0001\)'/);
+  const all = await run({ includeUnsaved: true });
+  assert.equal(all.length, 2);
+  assert.match(all[1], /RCV0002\) DLTOPT\(\*IGNINQMSG\)/);
+});
+
+test("denyCommands stops the CL a tool builds itself", async () => {
+  const { conn, calls } = fakeConn();
+  const ctx = { ...context(conn), getPolicy: () => ({ profile: "power-user", denyCommands: ["ENDJRNPF", "HLD*"] }) };
+  await assert.rejects(handleTool(ctx, "ibmi.journal.endPf", { library: "MYLIB", file: "ORDERS" }), /ENDJRNPF is in denyCommands/);
+  await assert.rejects(handleTool(ctx, "ibmi.jobs.hold", { jobName: "123456/DEVUSER/NIGHTLY" }), /HLDJOB is in denyCommands/);
+  assert.equal(calls.sql.length, 0);
+});
+
+test("jobs.hold and IFS journaling send commands the system has", async () => {
+  const { conn, calls } = fakeConn();
+  const ctx = { ...context(conn), getPolicy: () => ({ profile: "power-user" }) };
+  await handleTool(ctx, "ibmi.jobs.hold", { jobName: "123456/DEVUSER/NIGHTLY", holdSpooledFiles: true });
+  await handleTool(ctx, "ibmi.journal.startIfs", { path: "/home/DEVUSER/app/data.json", journalLibrary: "MYLIB", journal: "MYJRN" });
+  await handleTool(ctx, "ibmi.journal.endIfs", { path: "/home/DEVUSER/app/data.json" });
+  const text = calls.sql.join("\n");
+  assert.match(text, /HLDJOB JOB\(123456\/DEVUSER\/NIGHTLY\) SPLFILE\(\*YES\)/);
+  assert.doesNotMatch(text, /HOLD\(/);
+  assert.match(text, /STRJRN OBJ\(\(''\/home\/DEVUSER\/app\/data\.json''\)\) JRN\(''\/QSYS\.LIB\/MYLIB\.LIB\/MYJRN\.JRN''\)/);
+  assert.match(text, /ENDJRN OBJ\(/);
+  assert.doesNotMatch(text, /JRNOBJ/);
 });
 
 // ---- R39: caps and ordering ----

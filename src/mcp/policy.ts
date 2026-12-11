@@ -107,6 +107,18 @@ export function checkClCommand(policy: ConnectionPolicy, command: string): strin
   return undefined;
 }
 
+/**
+ * Returns a reason when denyCommands names the CL command. For commands a
+ * tool builds itself (HLDJOB, ENDJRNPF, DLTJRNRCV ...): the deny list stops
+ * them too, while allowCommands stays about the CL an agent writes.
+ */
+export function checkClDenied(policy: ConnectionPolicy, command: string): string | undefined {
+  const name = normalizeClCommandName(command);
+  if (!name) return undefined;
+  const deny = (policy.denyCommands || []).map(normalizeCommandEntry).filter(Boolean);
+  return deny.some(entry => genericMatch(name, entry)) ? `command ${name} is in denyCommands` : undefined;
+}
+
 function hasCommandPolicy(policy: ConnectionPolicy) {
   return (policy.denyCommands || []).length > 0 || (policy.allowCommands || []).length > 0;
 }
@@ -400,8 +412,8 @@ export function isShellOperation(args: any): boolean {
 
 /**
  * Connection fields an agent may not change through MCP tools. They decide
- * how much the agent is allowed to do, so they are set in the web UI or in
- * config.json by a person.
+ * how much the agent is allowed to do, so a person sets them: the policy
+ * profile on the control page, everything else in config.json.
  */
 export const PROTECTED_CONNECTION_SETTINGS = [
   "readOnlyMode",
@@ -411,14 +423,15 @@ export const PROTECTED_CONNECTION_SETTINGS = [
   "mapepireMode",
   "mapepirePort",
   "mapepireServerPath",
-  "mapepireJavaPath"
+  "mapepireJavaPath",
+  "sqlTransport"
 ];
 
 /** Refuse policy and safety-setting changes made through connections.add/update. */
 export function assertAgentConnectionChangeAllowed(toolName: string, args: any) {
   if (args && typeof args === "object" && args.policy !== undefined) {
     throw new Error(
-      `${toolName} cannot set a connection's policy. Change the policy in the web UI (mcp-for-i control) or in config.json.`
+      `${toolName} cannot set a connection's policy. Choose the policy profile on the control page (mcp-for-i-control); its other fields are changed in config.json.`
     );
   }
   const settings = args?.settings;
@@ -426,7 +439,7 @@ export function assertAgentConnectionChangeAllowed(toolName: string, args: any) 
     const blocked = PROTECTED_CONNECTION_SETTINGS.filter(key => settings[key] !== undefined);
     if (blocked.length > 0) {
       throw new Error(
-        `${toolName} cannot change ${blocked.join(", ")}. These settings control what the agent may do; change them in the web UI or in config.json.`
+        `${toolName} cannot change ${blocked.join(", ")}. These settings control what the agent may do; a person changes them in config.json.`
       );
     }
   }

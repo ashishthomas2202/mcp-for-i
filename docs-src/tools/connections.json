@@ -103,7 +103,7 @@
     "example": {
       "ask": "Get set up on DEV400 and tell me what release it runs.",
       "arguments": { "connectionName": "DEV400" },
-      "result": "{\n  \"connectionName\": \"DEV400\",\n  \"host\": \"dev400.example.com\",\n  \"effectiveUser\": \"DEVUSER\",\n  \"release\": \"7.5\",\n  \"currentLibrary\": \"MYLIB\",\n  \"libraryList\": [\"MYLIB\", \"APPLIB\"],\n  \"policy\": { \"profile\": \"guarded\", \"requireApprovalFor\": [\"sql.write\", \"cl.run\", \"deploy.sync\", \"ifs.delete\", \"qsys.write\"] },\n  \"transports\": { \"sql\": \"QZDFMDB2\", \"sourceRead\": [\"sql-member\", \"cpytostmf\"] }\n}"
+      "result": "{\n  \"connectionName\": \"DEV400\",\n  \"host\": \"dev400.example.com\",\n  \"effectiveUser\": \"DEVUSER\",\n  \"release\": \"7.5\",\n  \"currentLibrary\": \"MYLIB\",\n  \"libraryList\": [\"MYLIB\", \"APPLIB\"],\n  \"policy\": { \"profile\": \"guarded\", \"requireApprovalFor\": [\"sql.write\", \"cl.run\", \"deploy.sync\", \"ifs.delete\", \"ifs.write\", \"qsys.write\"] },\n  \"transports\": { \"sql\": \"QZDFMDB2\", \"sourceRead\": [\"sql-member\", \"cpytostmf\"] }\n}"
     },
     "notes": [
       "`transports.sql` says `QZDFMDB2` until the persistent SQL job has opened; `transports.sqlJob` has the details."
@@ -124,14 +124,14 @@
   },
   "ibmi.connections.add": {
     "summary": "Save a new connection (host, user, optional SSH key and settings) without a password.",
-    "details": "Writes a new entry to `config.json`. The agent cannot set a password: add it afterwards in the control plane, which stores it in the OS keychain. A key-based connection (`privateKeyPath`) needs no password.\n\nRefused:\n- `password` or `storePassword` arguments.\n- A `policy`. New connections get the default `guarded` policy; change it in the control plane or in config.json.\n- The safety settings `readOnlyMode`, `tempDir`, `tempLibrary`, `autoClearTempData`, `mapepireMode`, `mapepirePort`, `mapepireServerPath` and `mapepireJavaPath` (`ibmi.connections.add cannot change ... These settings control what the agent may do; change them in the web UI or in config.json.`).\n- A name that already exists (`Connection <name> already exists`). Use `ibmi.connections.update` instead.\n\nNo approval prompt is shown: it only changes the local config file. It is not refused under a read-only policy.",
+    "details": "Writes a new entry to `config.json`. The agent cannot set a password: add it afterwards in the control plane, which stores it in the OS keychain. A key-based connection (`privateKeyPath`) needs no password.\n\nRefused:\n- `password` or `storePassword` arguments.\n- A `policy`. New connections get the default `guarded` policy. A person chooses the policy profile in the control plane; its other fields are changed in config.json.\n- The safety settings `readOnlyMode`, `tempDir`, `tempLibrary`, `autoClearTempData`, `mapepireMode`, `mapepirePort`, `mapepireServerPath`, `mapepireJavaPath` and `sqlTransport` (`ibmi.connections.add cannot change ... These settings control what the agent may do; a person changes them in config.json.`). `tempLibrary` and `autoClearTempData` are stored only: the server does not use them.\n- A name that already exists (`Connection <name> already exists`). Use `ibmi.connections.update` instead.\n\nNo approval prompt is shown: it only changes the local config file. It is not refused under a read-only policy.",
     "params": {
       "name": "Name for the connection, used by every other tool (for example `DEV400`). Must be new.",
       "host": "Host name or IP address of the IBM i.",
       "port": "SSH port. Default 22.",
       "username": "IBM i user profile to sign on with.",
-      "privateKeyPath": "Full path, on the computer that runs the server, of an OpenSSH private key for this user. `~` is not expanded. Passphrase-protected keys are not supported.",
-      "settings": "Per-connection settings that override the global ones, for example `currentLibrary`, `libraryList`, `sqlTransport`, `sessionIdleMinutes` or the `tn5250*` and `testJob*` settings. Every key is described in the Configuration guide. The safety settings listed above are refused."
+      "privateKeyPath": "Full path, on the computer that runs the server, of an OpenSSH private key for this user. May start with `~` for your home folder. Passphrase-protected keys are not supported.",
+      "settings": "Per-connection settings that override the global ones, for example `currentLibrary`, `libraryList`, `sessionIdleMinutes` or the `tn5250*` and `testJob*` settings. Every key is described in the Configuration guide. The safety settings listed above are refused."
     },
     "returns": "The text `Connection <name> saved`.",
     "example": {
@@ -152,13 +152,13 @@
   },
   "ibmi.connections.update": {
     "summary": "Change a saved connection's host, port, user, key path or settings.",
-    "details": "Only the fields you pass change. `settings` is merged key by key into the existing settings, so passing `{ \"currentLibrary\": \"APPLIB\" }` leaves the other settings as they were. Changes apply the next time the connection is opened: an open session keeps the settings it started with until you disconnect and connect again.\n\nRefused:\n- `password`, `storePassword` and `policy` arguments, and the safety settings `readOnlyMode`, `tempDir`, `tempLibrary`, `autoClearTempData` and `mapepire*`.\n- Changing host, port or username of a connection that has a saved password: `Changing host, port or username requires entering the password again in the same request`. This stops a saved password being sent to another system. Make that change in the control plane, where you type the password again.\n- An unknown name (`Connection <name> not found`).\n\nNo approval prompt is shown, and it is not refused under a read-only policy: it changes only the local config file.",
+    "details": "Only the fields you pass change. `settings` is merged key by key into the existing settings, so passing `{ \"currentLibrary\": \"APPLIB\" }` leaves the other settings as they were. Changes apply the next time the connection is opened: an open session keeps the settings it started with until you disconnect and connect again.\n\nRefused:\n- `password`, `storePassword` and `policy` arguments, and the safety settings `readOnlyMode`, `tempDir`, `tempLibrary`, `autoClearTempData`, `mapepire*` and `sqlTransport`.\n- Changing host, port or username of a connection that has a saved password: `Changing host, port or username requires entering the password again in the same request`. This stops a saved password being sent to another system. Make that change in the control plane, where you type the password again.\n- An unknown name (`Connection <name> not found`).\n\nNo approval prompt is shown, and it is not refused under a read-only policy: it changes only the local config file.",
     "params": {
       "name": "Name of the saved connection to change. Required. Renaming is done in the control plane.",
       "host": "New host name or IP address.",
       "port": "New SSH port.",
       "username": "New IBM i user profile.",
-      "privateKeyPath": "New full path of an OpenSSH private key on this computer.",
+      "privateKeyPath": "New full path of an OpenSSH private key on this computer. May start with `~` for your home folder.",
       "settings": "Settings to add or change; merged into the existing ones. Same keys as for `ibmi.connections.add`."
     },
     "returns": "The text `Connection <name> updated`.",
@@ -177,11 +177,11 @@
   },
   "ibmi.connections.delete": {
     "summary": "Delete a saved connection and its stored password.",
-    "details": "Closes the connection's session if it is open, removes the entry from `config.json` and deletes its password from the OS keychain. Its profiles and filters go with it. The host key in `known_hosts.json` is kept.\n\nThe server shows no approval prompt for it; the tool is marked destructive, so clients that honour tool annotations may ask you first. It is not refused under a read-only policy.",
+    "details": "Closes the connection's session if it is open, removes the entry from `config.json` and deletes its password from the OS keychain. Its profiles and filters go with it. The host key in `known_hosts.json` is kept. A name that is not a saved connection is an error.\n\nThe server shows no approval prompt for it; the tool is marked destructive, so clients that honour tool annotations may ask you first. It is not refused under a read-only policy.",
     "params": {
       "name": "Name of the saved connection to delete."
     },
-    "returns": "The text `Connection <name> deleted`, also when no such connection existed.",
+    "returns": "The text `Connection <name> deleted`. A name that does not exist fails with `Connection <name> not found`.",
     "example": {
       "ask": "Remove the old TEST400 connection.",
       "arguments": { "name": "TEST400" },
@@ -264,7 +264,7 @@
   },
   "ibmi.filters.list": {
     "summary": "List the object filters saved on a connection.",
-    "details": "Reads the connection's `objectFilters` setting from `config.json`. A filter is a saved, named selection (library, object, types, member, member type) that you or the agent can read back and use as the arguments of listing tools such as `ibmi.qsys.objects.list` or `ibmi.qsys.members.list`. The server does not apply filters by itself.",
+    "details": "Reads the connection's `objectFilters` setting from `config.json`. A filter is a saved, named selection (library, object, types, member, member type) that you or the agent can read back and use as the arguments of listing tools such as `ibmi.qsys.objects.list` or `ibmi.qsys.members.list`. The server does not apply filters by itself, and it does not check their `protected` flag: both are stored for clients.",
     "params": {
       "connectionName": "Saved connection whose filters to list. Default: the active session."
     },
@@ -336,8 +336,8 @@
     "summary": "Run an action, such as a compile, against a source member or an IFS stream file and return its errors.",
     "details": "Picks the action by `actionName` (built-in or saved) or takes one inline in `action`, fills in its variables for the target, and runs the command on the IBM i:\n- `ile`: each line through `system` in a qsh job that first sets the connection's library list and current library.\n- `qsh`: in qsh, after the same library list setup.\n- `pase`: as a PASE shell command, with the variables also exported as environment variables.\n\nMember targets set `&OPENLIB`, `&OPENSPF`, `&OPENMBR`, `&EXT`, `&NAME`, `&SRCFILE`, `&FULLPATH` and their lower-case `L` forms. Stream file targets set `&FULLPATH`, `&RELATIVEPATH`, `&FILEDIR`, `&PARENT`, `&BASENAME`, `&NAME`, `&EXT`. Every target also has `&CURLIB`, `&BUILDLIB`, `&LIBLS`, `&USERNAME`, `&HOST`, `&HOME` and the connection's custom variables. A command that still holds a target variable the target does not set is refused before it runs.\n\nWhen the command contains `OPTION(*EVENTF)`, the EVFEVENT member is read from the compiled object's library and the errors come back grouped by source file, with line, column, severity and message id. `includeListing` adds the compile listing spooled file.\n\nApproval and policy:\n- Refused under `readOnlyMode` or the `read-only` policy.\n- Under `guarded` (default `prompt` mode) the person is asked to confirm (operation `qsys.write`; they may allow it until restart). Actions that run shell text (`qsh`, `pase`, or CL that starts a shell) are also confirmed as `shell.run`, every time.\n- `denyCommands`/`allowCommands` are checked against the expanded command; with `allowCommands` set, `qsh` and `pase` actions are refused.\n- In `agent` mode `approve: true` is required. In `host` mode it runs without a prompt unless the expanded command is critical (for example in `confirmClCommands`, or writing outside `trustedLibraries`).\n- `deployFirst` runs `ibmi.deploy.sync` first, which needs its own approval.",
     "params": {
-      "actionName": "Name of a built-in or saved action. Built-in names win when a saved action has the same name. Give this or `action`.",
-      "action": "An action given inline instead of by name: `name`, `command`, `environment` (`ile`, `qsh` or `pase`) required; `type`, `extensions`, `deployFirst`, `postDownload`, `runOnProtected`, `outputToFile` optional.",
+      "actionName": "Name of a built-in or saved action. A saved action wins over a built-in one of the same name. Give this or `action`.",
+      "action": "An action given inline instead of by name: `name`, `command`, `environment` (`ile`, `qsh` or `pase`) required; `type`, `extensions`, `deployFirst`, `postDownload`, `runOnProtected` (stored, not checked), `outputToFile` optional.",
       "targetType": "What the action runs against: `member` or `streamfile`. `file` (a local file) is refused. Required.",
       "targetPath": "Stream file: absolute IFS path, without quotes, `$`, `;`, `|`, `&`, `<`, `>`, backslashes or `..`. Member: `LIB/FILE/MEMBER` or `LIB/FILE/MEMBER.TYPE`, or use `library`, `sourceFile` and `member`.",
       "library": "Member target: library of the source file.",
@@ -394,7 +394,7 @@
       "result": "Action Compile RPGLE into APPLIB saved"
     },
     "notes": [
-      "Do not reuse a built-in action's name: `ibmi.actions.run` finds the built-in first."
+      "A saved action with the same name as a built-in one takes its place: `ibmi.actions.run` finds the saved action first."
     ],
     "related": ["ibmi.actions.run", "ibmi.actions.delete"]
   },

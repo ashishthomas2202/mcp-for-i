@@ -247,13 +247,13 @@ test("host mode: a client without prompts can't run critical operations but runs
 
 // ---- "prompt" and "agent" mode are unchanged ----
 
-test("prompt mode: a member delete still asks as qsys.write with a session allowance", async () => {
+test("prompt mode: a member delete asks as qsys.write, every time (no session allowance)", async () => {
   const policy = { profile: "guarded", requireApprovalFor: REQUIRE };
   const { prompts, state } = await runHost("ibmi.qsys.members.delete", { library: "DEVLIB", sourceFile: "QRPGLESRC", member: "A" }, policy);
   assert.equal(prompts.length, 1);
   assert.equal(prompts[0].operation, "qsys.write");
   assert.equal(prompts[0].specificOperation, "members.delete");
-  assert.equal(prompts[0].allowSession, true);
+  assert.equal(prompts[0].allowSession, false);
   assert.equal(state.approvedBy, undefined);
 });
 
@@ -355,7 +355,7 @@ test("every elicitation carries the _meta keys; host-mode ones have an empty for
     [HOST, "ibmi.objects.changeDescription", { library: "PRODLIB", object: "X", objectType: "*PGM", text: "x" }],
     [HOST, "ibmi.qsys.members.delete", { library: "DEVLIB", sourceFile: "QRPGLESRC", member: "A" }],
     [HOST, "ibmi.cl.run", { command: "ls", environment: "pase" }],
-    [{ profile: "guarded", requireApprovalFor: REQUIRE }, "ibmi.qsys.members.delete", { library: "DEVLIB", sourceFile: "QRPGLESRC", member: "A" }],
+    [{ profile: "guarded", requireApprovalFor: REQUIRE }, "ibmi.objects.changeDescription", { library: "DEVLIB", object: "X", objectType: "*PGM", text: "x" }],
     [{ profile: "guarded", requireApprovalFor: REQUIRE }, "ibmi.cl.run", { command: "ls", environment: "pase" }]
   ]) {
     const { conn } = fakeConn();
@@ -381,7 +381,7 @@ test("every elicitation carries the _meta keys; host-mode ones have an empty for
   // Prompt mode keeps its message and session checkbox, and gains the metadata.
   assert.ok(seen[3].requestedSchema.properties.allowForSession);
   assert.match(seen[3].message, /perform a guarded operation \(qsys\.write\)/);
-  assert.equal(seen[3]._meta["mcp-for-i/operation"], "members.delete");
+  assert.equal(seen[3]._meta["mcp-for-i/operation"], "qsys.write");
   assert.deepEqual(seen[4].requestedSchema, { type: "object", properties: {} });
 });
 

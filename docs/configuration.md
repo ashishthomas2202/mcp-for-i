@@ -14,9 +14,12 @@ Config file is stored under the user config directory:
 ## Settings
 Default settings (editable in the config file):
 - `readOnlyMode`: boolean. When true, every tool that changes the system is refused, including `ibmi.sql.execute`, `ibmi.cl.run` and every AID key sent by `ibmi.tn5250.sendKeys`.
-- `tempLibrary`: string
+- `tempLibrary`: string. Accepted, but not used by the server.
 - `tempDir`: string
-- `autoClearTempData`: boolean
+- `autoClearTempData`: boolean. Accepted, but not used by the server.
+- `sessionIdleMinutes`: number (default 30). How long an idle connection is kept open.
+- `sessionPingSeconds`: number (default 15). How often an open connection is checked.
+- `sessionReconnectAttempts`: number (default 2, range 1-5). How many times a dropped connection is reconnected.
 - `sourceFileCCSID`: string (default `*FILE`)
 - `enableSourceDates`: boolean (Phase 2+)
 - `sourceReadMaxBytes`: number (default `2000000`): largest member, in UTF-8 bytes after trimming trailing blanks, that a full `members.read` returns. Larger members fail with `SOURCE_TOO_LARGE` and the agent is told to read line ranges or search instead. `0` disables the byte cap.
@@ -44,11 +47,13 @@ Default settings (editable in the config file):
 - `stuckConnectionJob`: `"report"` (default) or `"end"`. When a call times out because the connection's own job waits on a question it asked during the call: report it, or end that job. Ending it asks nobody; see [tools](tools.md).
 - `tn5250Ccsid`: number. Single-byte EBCDIC code page for TN5250 screen text (default 37; also 273, 277, 278, 280, 284, 285, 297, 500, 871, 1047, 1140-1149).
 
-`tempLibrary` remains accepted for configuration compatibility. Source member reads and source-date writes now use job-local `QTEMP` objects and do not require a persistent `ILEDITOR` library.
+`tempLibrary` and `autoClearTempData` remain accepted for configuration compatibility, but the server does not use them. Source member reads and source-date writes use job-local `QTEMP` objects and do not require a persistent `ILEDITOR` library.
+
+The environment variables `MCP_FOR_I_SESSION_IDLE_MS`, `MCP_FOR_I_SESSION_PING_MS` and `MCP_FOR_I_SESSION_RECONNECT_ATTEMPTS` apply when the matching setting is left at its default (30 minutes, 15 seconds, 2). A setting that was changed wins over the variable.
 
 ## Persistent SQL job (Mapepire)
 
-By default every SQL statement (and every CL command run through SQL) starts a new QZDFMDB2 job over SSH, so a library list change, the current library, QTEMP objects and the job log are gone by the next call. When [Mapepire](https://mapepire-ibmi.github.io/) is installed on the IBM i, mcp-for-i keeps one database job per connection instead:
+By default (`sqlTransport: auto`) mcp-for-i keeps one database job per connection, through [Mapepire](https://mapepire-ibmi.github.io/) on the IBM i. QZDFMDB2 over SSH is the fallback when Mapepire cannot be reached: there every SQL statement (and every CL command run through SQL) starts a new job, so a library list change, the current library, QTEMP objects and the job log are gone by the next call. With the persistent job:
 
 - The job is opened on the first SQL call of a session (not at connect time) and reused by `ibmi.sql.query`, `ibmi.sql.execute`, `ibmi.cl.run` (environment `ile`), `ibmi.joblog.get` and every other tool that runs SQL. Statements run one at a time in it.
 - Before the first statement, the connection's `libraryList` and `currentLibrary` (from the active profile or settings) are applied with one `CHGLIBL LIBL(...) CURLIB(...)` (`CHGCURLIB` when the list is empty). It is applied again only when that setting changes, so a library list change made with `ibmi.cl.run` stays in effect until then.
@@ -122,6 +127,7 @@ Official documentation needs no credentials. The built-in catalog covers IBM i 7
 
 ## Connections
 Connections are stored without passwords. Passwords are stored in OS keychain (or in-session fallback). Each connection can include optional `settings` overrides.
+`privateKeyPath` may start with `~` for your home folder (`~/.ssh/id_ed25519`).
 The control plane health response and Overview page report whether password storage is persistent (`keychain`) or process-only (`session`).
 WSL users should note that Linux Secret Service is separate from Windows Credential Manager; if WSL has no working keychain, passwords must be re-entered after the process exits.
 Set `MCP_FOR_I_CREDENTIAL_STORE=session` to force process-only password storage even when a keychain is available.
@@ -133,20 +139,21 @@ Connections can also define policy, for example:
 - `power-user`
 
 Policy lists (all optional, matched case-insensitively):
-- `denyCommands` / `allowCommands`: CL command names. A library qualifier is ignored on both sides, so `DLTLIB` also blocks `QSYS/DLTLIB` and `*LIBL/DLTLIB`. A trailing `*` makes a generic entry (`DLT*`). When `allowCommands` is not empty, only listed commands may run, and QSH/PASE commands are refused because they cannot be verified. The lists apply to `ibmi.cl.run`, text on a recognised `===>` command line when `ibmi.tn5250.sendKeys` presses an AID key (other 5250 input cannot be checked; see [security](security.md)), the expanded command of `ibmi.actions.run`, and CL embedded in SQL (lines starting with `@` and `QCMDEXC` calls; a `QCMDEXC` call whose command is not a string literal is refused while a command list is set).
+- `denyCommands` / `allowCommands`: CL command names. A library qualifier is ignored on both sides, so `DLTLIB` also blocks `QSYS/DLTLIB` and `*LIBL/DLTLIB`. A trailing `*` makes a generic entry (`DLT*`). When `allowCommands` is not empty, only listed commands may run, and QSH/PASE commands are refused because they cannot be verified. The lists apply to `ibmi.cl.run`, text on a recognised `===>` command line when `ibmi.tn5250.sendKeys` presses an AID key (other 5250 input cannot be checked; see [security](security.md)), the expanded command of `ibmi.actions.run`, and CL embedded in SQL (lines starting with `@` and `QCMDEXC` calls; a `QCMDEXC` call whose command is not a string literal is refused while a command list is set). `denyCommands` also stops CL that a tool builds itself, for example `HLDJOB` from `ibmi.jobs.hold`, the journal commands of the `ibmi.journal.*` tools and `DLTJRNRCV` from receiver retention. `allowCommands` is not applied to those commands: it only concerns CL the agent writes (`ibmi.cl.run`, actions).
 - `denyLibraries` / `allowLibraries`: library names, with optional trailing `*`. They apply to every tool argument that names a library (`library`, `journalLibrary`, `libraryList`, qualified `LIB/OBJ` values, `/QSYS.LIB/<lib>.LIB/...` paths). With `allowLibraries` set, special values such as `*LIBL` and generic names are refused because they cannot be checked.
 - `denyPaths` / `allowPaths`: absolute IFS paths. An entry covers the path and everything below it; `*` matches within one path segment. With `allowPaths` set, relative paths are refused. Remote symlinks are not resolved.
 - Deny entries always win over allow entries.
 
 Approvals under `guarded`:
-- `requireApprovalFor`: operations that ask the user first (default `["sql.write", "cl.run", "deploy.sync", "ifs.delete", "qsys.write"]`).
+- `requireApprovalFor`: operations that ask the user first (default `["sql.write", "cl.run", "deploy.sync", "ifs.delete", "ifs.write", "qsys.write"]`). In the prompt the user can allow that kind of operation on that connection for the rest of the session. This covers routine work only: deletes, ends, renames and moves (member, object or library delete, job end, subsystem end, IFS delete ...), and CL or SQL that destroys (`DLTLIB`, `CLRPFM`, `DROP TABLE` ...), ask every time. A `dryRun` of `ibmi.deploy.sync` changes nothing, so it does not ask.
 - `approvalMode`: `"prompt"` (default) asks the user through the MCP client and ignores the agent's `approve` flag. `"agent"` accepts `approve: true` from the agent instead, for clients that can't show prompts. `"host"` is for clients that run their own approval layer: routine operations run without a prompt (the client has approved them) and only critical ones ask the user, with an empty form and no "allow until restart" option. `approve` is ignored in host mode. `requireApprovalFor` is not used in host mode; the lists below decide.
 - `alwaysConfirm` (host mode): operations that always ask. Default `["shell.run", "ifs.delete", "audit.purge", "journal.receivers.delete", "deploy.sync", "members.delete", "members.rename", "objects.delete", "objects.move", "objects.rename", "qsys.deleteLibrary", "jobs.end", "subsystems.end", "spool.delete", "spool.move", "journal.end", "debug.end", "dataqueue.remove"]`. Listing a base operation such as `qsys.write` also covers the specific operations under it.
 - `confirmClCommands` (host mode): CL command names that ask, with a trailing `*` for generic names and a leading `!` for exceptions. Default `["DLT*", "CLR*", "RMV*", "RNM*", "MOV*", "END*", "RST*", "PWRDWNSYS", "RCLSTG", "INZSYS", "CRTUSRPRF", "CHGUSRPRF", "CHGUSRAUD", "CHGOBJAUD", "GRTOBJAUT", "RVKOBJAUT", "GRTUSRAUT", "CHGOBJOWN", "CHGAUT", "CHGOWN", "CHGPGP", "CHGSYSVAL", "CHGNETA", "CHGTCPA", "CHGIPLA", "RUNSQLSTM", "!RMVLIBLE", "!DLTOVR", "!ENDDBG"]`. It applies to `ibmi.cl.run`, the expanded command of `ibmi.actions.run`, 5250 command lines, commands inside `SBMJOB CMD(...)`, literal commands passed to `CALL QCMDEXC`, and CL embedded in SQL. `RUNSQL` statements are checked against `confirmSqlVerbs`.
 - `confirmSqlVerbs` (host mode): SQL statements that ask, by their leading keywords (one to three words). Default `["DELETE", "TRUNCATE", "DROP TABLE", "DROP SCHEMA", "DROP COLLECTION", "ALTER", "GRANT", "REVOKE", "CALL", "RENAME"]`. Data-change table references (`FINAL TABLE (DELETE ...)`) are checked too. Compound statements (`BEGIN`), `EXECUTE`, `PREPARE` and `QCMDEXC` with a command built at run time always ask.
 - `trustedLibraries` (host mode): library names (trailing `*` allowed). When set, a write, compile or SQL change whose target library is outside the list, or cannot be determined, asks. Targets are read from the tool's library arguments (only the destination for copies), `/QSYS.LIB/` paths, the object parameters of CL commands (`PGM(LIB/X)`, `FILE`, `OBJ`, `LIB`, `TOLIB`, `OUTFILE`, ...; an unqualified name is `*CURLIB` for `CRT*` commands and unknown otherwise) and the object an SQL statement creates, drops or changes. Library list, job, spool, message and debug-service tools are not library writes and are not checked. Two CL cases write no library either: `CHGJOB` on the caller's own job (no `JOB`, or `JOB(*)`) that sets only `INQMSGRPY`, `LOG` or `LOGCLPGM`, and the `OBJ` entries of `ADDBNDDIRE`, which only name objects (the binding directory in `BNDDIR` is still checked). Any other `CHGJOB` (another job, or a setting such as `CCSID`, `DATFMT` or `JOBQ`) still asks. An empty list trusts no library.
 - Host-mode lists replace their defaults when set. The control plane refuses a policy with a bad `approvalMode` or bad list entries; on load, a bad confirm list falls back to its default and bad `trustedLibraries` entries are dropped.
-- The policy can only be changed in the web UI or in this file, not by the agent.
+- The agent cannot change the policy. The control page changes only the profile (`read-only`, `guarded`, `power-user`); every other policy field (`requireApprovalFor`, `approvalMode`, the allow and deny lists, the host-mode lists) is changed in this file.
+- Under the `read-only` profile the operations that always ask (library delete, `ibmi.audit.purge`, journal receiver delete) are refused.
 
 Host mode example (a client with its own approval layer):
 ```json
@@ -163,7 +170,7 @@ Example:
   "profile": "guarded",
   "denyCommands": ["DLTLIB", "CLRLIB", "PWRDWNSYS"],
   "allowLibraries": ["DEV*", "QGPL", "QTEMP"],
-  "allowPaths": ["/home/devuser", "/tmp"]
+  "allowPaths": ["/home/DEVUSER", "/tmp"]
 }
 ```
 
@@ -173,7 +180,7 @@ Example:
   "connections": [
     {
       "name": "DEV400",
-      "host": "dev400.myco.com",
+      "host": "dev400.example.com",
       "port": 22,
       "username": "DEVUSER",
       "privateKeyPath": "C:/keys/id_rsa",
@@ -187,8 +194,8 @@ Example:
       "profiles": [
         {
           "name": "projectA",
-          "currentLibrary": "PROJALIB",
-          "libraryList": ["QSYS", "QGPL", "PROJALIB"],
+          "currentLibrary": "APPLIB",
+          "libraryList": ["QSYS", "QGPL", "APPLIB"],
           "customVariables": [{ "name": "ENV", "value": "DEV" }]
         }
       ],
@@ -210,6 +217,8 @@ The audit log lives in `<configDir>/audit/` (or next to `MCP_FOR_I_AUDIT_LOG_PAT
 - `tool-audit.anchor.json`: signed checkpoint with the first record hash, the last sequence number and the last hash, updated on every append and purge.
 - `tool-audit.head`: last record hash (kept for older versions).
 - `tool-audit.lock`: held briefly while appending, purging or verifying, so several MCP processes write one chain.
+
+To sign a compliance report (`ibmi.compliance.report.generate` with `sign: true`), set the key in the server environment variable `MCP_FOR_I_EVIDENCE_SIGNING_KEY`. A key passed as the `signingKey` argument is seen by the agent.
 
 ### Ending a job submitted from here
 

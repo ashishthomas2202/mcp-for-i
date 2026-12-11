@@ -11,7 +11,7 @@ import { clTextValue, enforceLibraryPolicy, optionalName, refuseProtectedLibrary
  */
 
 const CONNECTION_NAME = { type: "string", description: "Saved IBM i connection name." };
-const APPROVE = { type: "boolean", description: "Set true to approve guarded-policy operations." };
+const APPROVE = { type: "boolean", description: "Only used when the connection's approvalMode is \"agent\". By default the person is asked to confirm and this flag is ignored." };
 
 function annotations(destructive: boolean, idempotent: boolean) {
   return { readOnlyHint: false, destructiveHint: destructive, idempotentHint: idempotent, openWorldHint: false };

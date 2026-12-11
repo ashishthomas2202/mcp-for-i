@@ -37,7 +37,7 @@ Go to **Connections** and press **Add connection**. Fill in:
 | Host | `dev400.example.com` | Host name or IP address. |
 | SSH port | `22` | |
 | Password | your password | Stored in the OS keychain only. Leave empty when you use a key. |
-| Private key path | `/home/me/.ssh/id_ed25519` | Optional. A full path; `~` is not expanded. The public key must be in the user's `~/.ssh/authorized_keys` on the IBM i. |
+| Private key path | `~/.ssh/id_ed25519` | Optional. A full path, or one starting with `~` for your home folder. The public key must be in the user's `~/.ssh/authorized_keys` on the IBM i. |
 | Access policy | Guarded | Read-only blocks every change; Guarded asks you before changes; Power user never asks. |
 | Current library | `MYLIB` | Optional. |
 | Library list | `MYLIB, APPLIB` | Optional. Left empty, the user profile's own list is used. |

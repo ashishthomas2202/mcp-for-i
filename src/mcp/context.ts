@@ -444,6 +444,8 @@ export class McpContext {
 
   private resolveSessionIdleMs(config: ConnectionConfig) {
     const minutes = Number(config.sessionIdleMinutes);
+    // A setting left at its default gives way to the environment variable; one a person changed wins.
+    if (process.env.MCP_FOR_I_SESSION_IDLE_MS && minutes === 30) return this.defaultSessionIdleMs;
     if (Number.isFinite(minutes) && minutes > 0) {
       return Math.floor(minutes * 60 * 1000);
     }
@@ -452,6 +454,7 @@ export class McpContext {
 
   private resolveSessionPingMs(config: ConnectionConfig) {
     const seconds = Number(config.sessionPingSeconds);
+    if (process.env.MCP_FOR_I_SESSION_PING_MS && seconds === 15) return this.defaultSessionPingMs;
     if (Number.isFinite(seconds) && seconds > 0) {
       return Math.floor(seconds * 1000);
     }
@@ -460,6 +463,7 @@ export class McpContext {
 
   private resolveReconnectAttempts(config: ConnectionConfig) {
     const attempts = Number(config.sessionReconnectAttempts);
+    if (process.env.MCP_FOR_I_SESSION_RECONNECT_ATTEMPTS && attempts === 2) return Math.max(1, Math.min(5, this.defaultReconnectAttempts));
     if (Number.isFinite(attempts) && attempts > 0) {
       return Math.max(1, Math.min(5, Math.floor(attempts)));
     }
@@ -516,11 +520,12 @@ function resolveProfile(name?: string, profiles?: ConnectionProfile[]) {
 
 function profileToSettings(profile?: ConnectionProfile): Partial<ConnectionConfig> {
   if (!profile) return {};
-  return {
-    currentLibrary: profile.currentLibrary,
-    libraryList: profile.libraryList,
-    customVariables: profile.customVariables
-  };
+  // Only what the profile names: a field it leaves out keeps the connection's own setting.
+  const settings: Partial<ConnectionConfig> = {};
+  if (profile.currentLibrary !== undefined) settings.currentLibrary = profile.currentLibrary;
+  if (profile.libraryList !== undefined) settings.libraryList = profile.libraryList;
+  if (profile.customVariables !== undefined) settings.customVariables = profile.customVariables;
+  return settings;
 }
 
 function toPositiveInt(input: string | undefined, fallback: number) {
@@ -532,7 +537,7 @@ function toPositiveInt(input: string | undefined, fallback: number) {
 function defaultPolicy(): ConnectionPolicy {
   return {
     profile: "guarded",
-    requireApprovalFor: ["sql.write", "cl.run", "deploy.sync", "ifs.delete", "qsys.write"]
+    requireApprovalFor: ["sql.write", "cl.run", "deploy.sync", "ifs.delete", "ifs.write", "qsys.write"]
   };
 }
 

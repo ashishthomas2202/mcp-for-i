@@ -1315,6 +1315,19 @@ tr:last-child td {
     padding: 28px 28px 32px;
   }
 }
+/* Between the phone layout and a full-width bar there is not room for everything in the top bar:
+   the version goes, the search box narrows, and the links stay on one line. */
+@media (min-width: 821px) and (max-width: 940px) {
+  .version {
+    display: none;
+  }
+  .search-button {
+    width: 200px;
+  }
+  .top-links a {
+    white-space: nowrap;
+  }
+}
 @media (max-width: 820px) {
   .shell,
   .shell.wide {

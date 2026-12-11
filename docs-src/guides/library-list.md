@@ -85,6 +85,8 @@ The answer is `OK`, or `OK. Warning: ...` naming libraries that were left out.
 
 [ibmi.libl.remove](tool:ibmi.libl.remove) takes one out. The current library is not changed.
 
+When the connection has no stored library list, both start from the user part of the list the job really has (read from `QSYS2.LIBRARY_LIST_INFO`), so adding or removing one library keeps the rest of the job's list. The result is then stored as the connection's list.
+
 ```json
 { "library": "OLDLIB", "connectionName": "DEV400" }
 ```

@@ -23,9 +23,9 @@ For single files and general IFS work, see [Working with the IFS](guide:ifs).
 
 | Tool | Compares first | Keeps folders | Skips dot files | Can delete remote files | Reports per file |
 | --- | --- | --- | --- | --- | --- |
-| `ibmi.deploy.compare` | Yes (it only compares) | n/a | No | No | Yes |
-| `ibmi.deploy.sync` | Depends on method | Yes | No | With `deleteExtraRemote` | Yes |
-| `ibmi.deploy.uploadDirectory` | No | Yes | Yes | No | No, returns `OK` |
+| `ibmi.deploy.compare` | Yes (it only compares) | n/a | Only `.git`, `.svn`, `.hg` | No | Yes |
+| `ibmi.deploy.sync` | Depends on method | Yes | Only `.git`, `.svn`, `.hg` | With `deleteExtraRemote` | Yes |
+| `ibmi.deploy.uploadDirectory` | No | Yes | Yes | No | Only the files that failed |
 | `ibmi.deploy.uploadFiles` | No | No, file names only | n/a | No | No, returns `OK` |
 | `ibmi.deploy.setCcsid` | n/a | n/a | n/a | No | No, returns `OK` |
 
@@ -87,22 +87,25 @@ With `deleteExtraRemote: true` (methods `all` and `changed` only), every `onlyRe
 
 The result has `planned` (what it meant to do), `applied` (what it did), `errors`, and a `summary` with `planned`, `uploaded`, `unchanged`, `skipped`, `deleted` and `failed` counts. A failed file does not stop the others. If any failed, the call returns an error that still carries the full result, so you can see what did go up.
 
-> **Warning** Methods `all` and `changed` look at every file under `localPath`, including dot folders. In a git checkout that means `.git`, and also anything such as `node_modules` or build output that happens to be there. Point `localPath` at the folder that holds the source (for example `~/work/project/src`), or use `gitChanged` or `selection`. Be especially careful with `deleteExtraRemote`: anything on the IBM i that is not in the local folder, such as build output written there, is deleted.
+Version-control folders (`.git`, `.svn`, `.hg`) are skipped on both sides, at any depth: they are never uploaded, never compared, and never deleted as remote extras. The same holds for `ibmi.deploy.compare`.
+
+> **Warning** Methods `all` and `changed` look at every other file under `localPath`, including dot files and anything such as `node_modules` or build output that happens to be there. Point `localPath` at the folder that holds the source (for example `~/work/project/src`), or use `gitChanged` or `selection`. Be especially careful with `deleteExtraRemote`: anything on the IBM i that is not in the local folder, such as build output written there, is deleted.
 
 ### uploadDirectory and uploadFiles
 
-[ibmi.deploy.uploadDirectory](tool:ibmi.deploy.uploadDirectory) copies the whole folder, five files at a time, without comparing. It skips every file and folder whose name starts with a dot, so `.git`, `.vscode` and `.env` stay on your PC. It returns `OK` even if some files failed, so follow it with a compare.
+[ibmi.deploy.uploadDirectory](tool:ibmi.deploy.uploadDirectory) copies the whole folder, five files at a time, without comparing. It skips every file and folder whose name starts with a dot, so `.git`, `.vscode` and `.env` stay on your PC. When every file went up it returns `OK`. When any file failed, the call returns an error with `uploaded` (how many files went up) and `failed` (each failed file's `path` and `message`).
 
 [ibmi.deploy.uploadFiles](tool:ibmi.deploy.uploadFiles) puts each file you list directly in `remoteDirectory`, using only its file name. Two files with the same name from different folders overwrite each other. The first failure stops the call. Use `ibmi.deploy.sync` with `method: "selection"` when folders matter.
 
 ## Approval and safety
 
-- Every deploy tool except `ibmi.deploy.compare` uses the policy operation `deploy.sync`. Under the default `guarded` profile you are asked before it runs. If you choose to remember the answer, later deploy calls on the same connection in that session run without asking.
-- `ibmi.deploy.sync` asks even with `dryRun: true`, and a read-only connection or the `read-only` profile refuses it, dry run included. Use `ibmi.deploy.compare` when you only want to look.
+- Every deploy tool except `ibmi.deploy.compare` uses the policy operation `deploy.sync`. Under the default `guarded` profile you are asked before it runs, every time: `deploy.sync` is one of the operations that "allow for this session" does not cover (see [Safety](guide:safety)).
+- `ibmi.deploy.sync` with `dryRun: true` changes nothing, so it does not ask and is not refused on a read-only connection or under the `read-only` profile.
 - In `host` approval mode, `deploy.sync` is in the default `alwaysConfirm` list, so every deploy asks you.
 - `remotePath` and `remoteDirectory` are checked against the connection's `allowPaths` and `denyPaths`.
 - `localPath` and every path in `localFiles` must be inside the allowed local roots and outside protected locations such as `~/.ssh`. See [local path rules](guide:ifs).
-- Only the folder you name is checked against the local roots. Files inside it are read as they are found, so a symbolic link inside the folder is followed. Keep links to other locations out of deploy folders.
+- For `ibmi.deploy.sync` and `ibmi.deploy.compare`, a symbolic link inside `localPath` is followed only when it leads to a file inside that folder. A link that leads outside it, and a linked folder, are left out.
+- `ibmi.deploy.uploadDirectory` checks only the folder you name against the local roots and reads the files in it as they are found. Keep links to other locations out of folders you upload with it.
 
 ## Worked example: from a git checkout to /home/DEVUSER/project
 
@@ -119,11 +122,11 @@ Agent: ibmi.deploy.compare
 { "localPath": "~/work/project", "remotePath": "/home/DEVUSER/project", "connectionName": "DEV400" }
 ```
 
-The directory does not exist yet, so every file is in `onlyLocal`, including the files under `.git`.
+The directory does not exist yet, so every file is in `onlyLocal`. The files under `.git` are not listed.
 
 ### 2. First upload
 
-For the first copy of a checkout, `ibmi.deploy.uploadDirectory` is the simplest choice because it leaves `.git` behind.
+For the first copy of a checkout, `ibmi.deploy.uploadDirectory` is the simplest choice. It leaves `.git` and every other dot file behind.
 
 ```text
 You:   Upload the project to /home/DEVUSER/project.
@@ -174,7 +177,7 @@ The plan looks right, so the agent runs the same call without `dryRun`. `applied
 
 ### 5. After a pull or a branch switch
 
-`git pull` brings in commits, so `gitChanged` sees nothing. Compare by content instead, from the source folders only so `.git` is not involved:
+`git pull` brings in commits, so `gitChanged` sees nothing. Compare by content instead, from the source folders only so that nothing else in the checkout is involved:
 
 ```json
 { "localPath": "~/work/project/qrpglesrc", "remotePath": "/home/DEVUSER/project/qrpglesrc", "method": "changed", "dryRun": true }

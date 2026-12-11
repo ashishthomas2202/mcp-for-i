@@ -3,7 +3,8 @@
 ## Guardrails
 - Use read-first workflow before write operations.
 - Treat all destructive tools as guarded operations.
-- Expect the user to confirm guarded operations; a declined confirmation means stop, not retry.
+- Expect the user to confirm guarded operations; a declined confirmation means stop, not retry. `approve: true` is ignored by default (`approvalMode: "prompt"`).
+- Deletes, ends, renames and moves ask every time, also after an "allow for this session" answer.
 - Avoid production object edits unless explicitly requested.
 - Keep task scope narrow: one library/path/object set per task.
 

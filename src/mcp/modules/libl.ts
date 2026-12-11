@@ -175,7 +175,7 @@ async function runProfileCommand(ctx: McpContext, args: any) {
 const COMMON_PROPERTIES = {
   connectionName: { type: "string", description: "Saved IBM i connection name." },
   applyToJob: { type: "boolean", default: false, description: "Also run CHGLIBL/CHGCURLIB now." },
-  approve: { type: "boolean", description: "Set true to approve guarded-policy operations." }
+  approve: { type: "boolean", description: "Only used when the connection's approvalMode is \"agent\". By default the person is asked to confirm and this flag is ignored." }
 };
 
 export const liblModule: ToolModule = {

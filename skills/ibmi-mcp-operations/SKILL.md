@@ -46,6 +46,7 @@ Tool pattern:
 ## 3) Create Useful Filters
 - Use one filter per library and source type.
 - Set `memberType` to the real source type (`RPGLE`, `SQLRPGLE`, etc), not a guess.
+- A filter is stored for clients that show it. The server does not apply it to any tool call, and its `protected` flag does not block writes.
 
 Tool pattern:
 ```json

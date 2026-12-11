@@ -76,11 +76,12 @@ What the update does, in the `skills` folder of the mcp-for-i installation:
 
 - No `skills` folder: `git clone --depth 1` of the chosen branch.
 - A `skills` folder that is a git clone: switch its remote if the repository changed, then fetch, check out the branch and fast-forward.
-- A `skills` folder that is not a git clone (for example the copy inside a source checkout of mcp-for-i): it is renamed to `skills.backup-<time>` and the repository is cloned in its place. If the clone fails, the old folder is put back.
+- A `skills` folder that is not a git clone (for example the copy that comes with the npm package): it is renamed to `skills.backup-<time>` and the repository is cloned in its place. If the clone fails, the old folder is put back.
+- In a source checkout of mcp-for-i the `skills` folder is part of the checkout, so the update is refused. Update it with `git pull` in the checkout.
 
 The repository URL must be `https://`, `ssh://` or `user@host:path`; other forms are refused, as are branch names that git would not accept. The environment variables `MCP_FOR_I_SKILLS_REPO` and `MCP_FOR_I_SKILLS_BRANCH` set the defaults the control plane uses when the page sends none.
 
-> **Note** An npm installation of mcp-for-i does not include the skills folder. The Runtime tab shows "Not installed" until you press **Install skills**.
+> **Note** An npm installation of mcp-for-i includes the skills folder as it was when that version was published. It is not a git clone, so the Runtime tab cannot tell whether it is the latest and shows the badge "unknown" until you update it from the repository.
 
 ### Making your agent use them
 

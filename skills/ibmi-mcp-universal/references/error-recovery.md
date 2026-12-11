@@ -4,9 +4,12 @@
 Error pattern:
 - `Operation '...write...' requires approve=true under 'guarded' policy.`
 
+This error only appears when the connection's `approvalMode` is `"agent"`. By default (`approvalMode: "prompt"`) `approve: true` is ignored and the person is asked in their client.
+
 Action:
-1. Re-run with `approve: true`.
-2. If still blocked, inspect connection policy/profile.
+1. With `approvalMode: "agent"`: re-run with `approve: true` if the user asked for the change.
+2. With the default mode: wait for the person's answer. `was not confirmed by the user` means stop and ask what they want.
+3. If still blocked, inspect connection policy/profile.
 
 ## Source File Listing Error
 Error pattern:

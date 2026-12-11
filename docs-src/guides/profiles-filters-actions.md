@@ -90,7 +90,7 @@ A filter is a named selection that is stored on the connection:
 | "Use my orders-rpg filter and list the members." | [ibmi.filters.list](tool:ibmi.filters.list), then [ibmi.qsys.members.list](tool:ibmi.qsys.members.list) |
 | "Delete the orders-rpg filter." | [ibmi.filters.delete](tool:ibmi.filters.delete) |
 
-The server stores filters but does not apply them itself. The agent reads a filter and passes its library, file and member pattern to the listing tools. `protected` and `filterType` are stored as given and not enforced.
+Filters are stored for clients: the server does not apply them itself. The agent reads a filter and passes its library, file and member pattern to the listing tools. `protected` and `filterType` are stored as given; the `protected` flag does not stop any write.
 
 ## Actions
 
@@ -188,9 +188,9 @@ A failed compile returns an error result whose text names the first error, for e
 
 ### Things to know
 
-- A saved action with the same name as a built-in one is never used: `ibmi.actions.run` finds the built-in first. Give yours a distinct name.
+- A saved action wins over a built-in action of the same name: `ibmi.actions.run` looks at your saved actions first.
 - Custom actions are global: every connection sees them.
 - An action's `type` must match the target. Local-file actions (`targetType: "file"`) are not supported.
 - `deployFirst` uploads a local folder to `remoteWorkspace` with `ibmi.deploy.sync` before running, which has its own approval. `postDownload` copies listed outputs back to your PC.
 - Actions that run `qsh` or `pase` commands, or CL that starts a shell, are confirmed every time under `guarded`, and refused when the policy has an `allowCommands` list.
-- `runOnProtected` is stored but not enforced.
+- `runOnProtected` is stored with the action, but the server does not check it.

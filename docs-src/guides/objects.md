@@ -106,7 +106,7 @@ Deleting a library takes three things:
 
 - `objectType: "*LIB"` with the library in `library` and no `object`.
 - `confirmName` repeating the library name exactly.
-- Under the guarded profile, your approval for this delete on its own, every time. It is never covered by "allow for this session". Under the power-user profile the agent must also pass `approve: true`.
+- Under the guarded profile, your approval for this delete on its own, every time. You are asked once per delete, and it is never covered by "allow for this session". Under the power-user profile the agent must also pass `approve: true`.
 
 `DLTLIB` is given up to 10 minutes.
 
@@ -117,12 +117,12 @@ Every change is refused when the connection is in read-only mode or uses the rea
 | Tool | Checked as | Default guarded policy | Host approval mode (default lists) |
 | --- | --- | --- | --- |
 | objects.copy, objects.changeDescription, libraries.copy | `qsys.write` | You are asked; can allow for the session | Runs, unless the target library is outside `trustedLibraries` |
-| objects.move | `objects.move` | You are asked; can allow for the session | You are asked every time |
-| objects.rename | `objects.rename` | You are asked; can allow for the session | You are asked every time |
-| objects.delete | `objects.delete` | You are asked; can allow for the session | You are asked every time |
-| objects.delete with `*LIB` | `qsys.deleteLibrary` | You are asked, and asked again for the delete itself, every time | You are asked every time |
+| objects.move | `objects.move` | You are asked every time | You are asked every time |
+| objects.rename | `objects.rename` | You are asked every time | You are asked every time |
+| objects.delete | `objects.delete` | You are asked every time | You are asked every time |
+| objects.delete with `*LIB` | `qsys.deleteLibrary` | You are asked once, every time | You are asked every time |
 
-In the policy lists (`requireApprovalFor`, session approvals) move, rename and delete count as `qsys.write`, the same as other writes. With `approvalMode: "agent"`, `approve: true` from the agent stands in for your answer. The power-user profile has no approval step except for deleting a library.
+In `requireApprovalFor`, move, rename and delete count as `qsys.write`, the same as other writes. An "allow for this session" on `qsys.write` does not cover them: they ask every time. With `approvalMode: "agent"`, `approve: true` from the agent stands in for your answer. The power-user profile has no approval step except for deleting a library.
 
 For copies, only the target library counts as written; the source library only has to pass the library allow/deny lists. See [Safety](guide:safety) for the policy profiles and approval modes.
 

@@ -2,7 +2,9 @@ import { AsyncLocalStorage } from "async_hooks";
 import { McpContext } from "./context.js";
 import { findToolModule, notifyModulesOfDisconnect, toolModules } from "./modules/index.js";
 import { withAnnotations } from "./annotations.js";
+import { TOOL_HELP } from "./toolHelp.generated.js";
 import { runActionTool } from "./modules/compile.js";
+import { isReservedLibraryName, refuseProtectedLibrary } from "./modules/objects.js";
 import { parseEvfevent } from "../ibmi/evfevent.js";
 import { LocalLanguageActions } from "../ibmi/LocalLanguageActions.js";
 import { CompileTools } from "../ibmi/CompileTools.js";
@@ -23,6 +25,8 @@ import {
   assertSafeIfsDeletePath,
   checkClCommand,
   checkClCommands,
+  checkClDenied,
+  checkLibrary,
   checkResourcePolicy,
   checkShellCommand,
   checkSqlEmbeddedCl,
@@ -220,7 +224,7 @@ export function getTools() {
     },
     {
       name: "ibmi.connections.add",
-      description: "Add a saved IBM i connection (credentials are managed via local control-plane UI). The policy and the safety settings (readOnlyMode, tempDir, tempLibrary, autoClearTempData, mapepire*) can only be set in the web UI or config.json.",
+      description: "Add a saved IBM i connection (credentials are managed via local control-plane UI). The policy and the safety settings (readOnlyMode, tempDir, tempLibrary, autoClearTempData, mapepire*, sqlTransport) are set by a person: the policy profile on the control page, the rest in config.json.",
       inputSchema: {
         type: "object",
         properties: {
@@ -237,7 +241,7 @@ export function getTools() {
     },
     {
       name: "ibmi.connections.update",
-      description: "Update a saved IBM i connection (credentials are managed via local control-plane UI). The policy and the safety settings (readOnlyMode, tempDir, tempLibrary, autoClearTempData, mapepire*) can only be changed in the web UI or config.json.",
+      description: "Update a saved IBM i connection (credentials are managed via local control-plane UI). The policy and the safety settings (readOnlyMode, tempDir, tempLibrary, autoClearTempData, mapepire*, sqlTransport) are changed by a person: the policy profile on the control page, the rest in config.json.",
       inputSchema: {
         type: "object",
         properties: {
@@ -383,7 +387,7 @@ export function getTools() {
     },
     {
       name: "ibmi.qsys.libraries.create",
-      description: "Create a library.",
+      description: "Create a library (CRTLIB). Names reserved for system libraries, starting with Q or #, are refused.",
       inputSchema: { type: "object", properties: { library: { type: "string" } }, required: ["library"] }
     },
     {
@@ -530,13 +534,31 @@ export function getTools() {
     },
     {
       name: "ibmi.search.ifs",
-      description: "Search in IFS.",
-      inputSchema: { type: "object", properties: { path: { type: "string" }, term: { type: "string" } }, required: ["path", "term"] }
+      description: "Search the text of the stream files under an IFS folder (grep, not case sensitive). Returns the matching lines by file.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Absolute IFS folder (or file) to search under." },
+          term: { type: "string", description: "Text to look for, taken literally." },
+          maxResults: { type: "number", description: "Most matching lines to return. Default 2000, at most 20000. `truncated` says when there were more." },
+          timeoutMs: { type: "number", description: "How long to wait. Default 60000, at most 600000." }
+        },
+        required: ["path", "term"]
+      }
     },
     {
       name: "ibmi.find.ifs",
-      description: "Find files by name in IFS.",
-      inputSchema: { type: "object", properties: { path: { type: "string" }, term: { type: "string" } }, required: ["path", "term"] }
+      description: "Find stream files under an IFS folder whose name contains the term (not case sensitive).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Absolute IFS folder to look under." },
+          term: { type: "string", description: "Part of the file name." },
+          maxResults: { type: "number", description: "Most files to return. Default 2000, at most 20000. `truncated` says when there were more." },
+          timeoutMs: { type: "number", description: "How long to wait. Default 60000, at most 600000." }
+        },
+        required: ["path", "term"]
+      }
     },
     {
       name: "ibmi.actions.list",
@@ -987,26 +1009,28 @@ export function getTools() {
     },
     {
       name: "ibmi.jobs.list",
-      description: "List active jobs with optional filters.",
+      description: "List active jobs, with optional filters. Set includeNotActive to add jobs waiting on a job queue and jobs that have ended but still have output.",
       inputSchema: {
         type: "object",
         properties: {
-          subsystem: { type: "string" },
-          userName: { type: "string" },
-          status: { type: "string" },
-          limit: { type: "number" },
+          subsystem: { type: "string", description: "Only jobs running in this subsystem." },
+          userName: { type: "string", description: "Only jobs of this user profile." },
+          status: { type: "string", description: "Only jobs whose status contains this text, for example MSGW, RUN or LCKW." },
+          includeNotActive: { type: "boolean", description: "Also list jobs on a job queue (JOBQ) and ended jobs with output (OUTQ). Without userName these are the signed-on user's own. Default false." },
+          limit: { type: "number", description: "Most jobs to return. Default 200, at most 5000." },
           connectionName: { type: "string" }
         }
       }
     },
     {
       name: "ibmi.jobs.hold",
-      description: "Hold a job.",
+      description: "Hold a job (HLDJOB): an active job stops running, a job on a job queue stays there, until it is released with ibmi.jobs.release.",
       inputSchema: {
         type: "object",
         properties: {
-          jobName: { type: "string" },
-          holdOnJobQueue: { type: "boolean", default: false },
+          jobName: { type: "string", description: "Qualified job name, number/user/name (123456/DEVUSER/NIGHTLY)." },
+          holdSpooledFiles: { type: "boolean", default: false, description: "Also hold the job's spooled files (SPLFILE(*YES))." },
+          holdOnJobQueue: { type: "boolean", default: false, description: "No effect. Kept so older calls still work: a job waiting on a job queue is held there in any case." },
           connectionName: { type: "string" }
         },
         required: ["jobName"]
@@ -1040,23 +1064,24 @@ export function getTools() {
     },
     {
       name: "ibmi.subsystems.list",
-      description: "List active subsystems and active job counts.",
+      description: "List subsystems with their status, description library, active job count and job limit. Active subsystems only unless includeInactive is set.",
       inputSchema: {
         type: "object",
         properties: {
-          limit: { type: "number" },
+          includeInactive: { type: "boolean", description: "Also list subsystems that are not started. Default false." },
+          limit: { type: "number", description: "Most subsystems to return. Default 200, at most 5000." },
           connectionName: { type: "string" }
         }
       }
     },
     {
       name: "ibmi.subsystems.status",
-      description: "Get runtime status details for one subsystem.",
+      description: "One subsystem: whether it is active, its description library, job limit and monitor job, and the jobs running in it.",
       inputSchema: {
         type: "object",
         properties: {
-          subsystem: { type: "string" },
-          limit: { type: "number" },
+          subsystem: { type: "string", description: "Subsystem name, for example QBATCH." },
+          limit: { type: "number", description: "Most jobs to list. Default 500, at most 5000." },
           connectionName: { type: "string" }
         },
         required: ["subsystem"]
@@ -1148,14 +1173,14 @@ export function getTools() {
     },
     {
       name: "ibmi.authority.object.get",
-      description: "Get authority details for an object.",
+      description: "Who may do what to an object: each user's authority, with the object's owner, primary group and authorization list.",
       inputSchema: {
         type: "object",
         properties: {
-          library: { type: "string" },
-          object: { type: "string" },
-          objectType: { type: "string", default: "*FILE" },
-          limit: { type: "number" },
+          library: { type: "string", description: "Library of the object." },
+          object: { type: "string", description: "Object name." },
+          objectType: { type: "string", description: "Object type such as *FILE or *PGM. Leave out to get every object of that name in the library." },
+          limit: { type: "number", description: "Most rows to return. Default 500, at most 5000." },
           connectionName: { type: "string" }
         },
         required: ["library", "object"]
@@ -1206,15 +1231,15 @@ export function getTools() {
     },
     {
       name: "ibmi.dataarea.write",
-      description: "Write value into a data area.",
+      description: "Change a data area (CHGDTAARA). The value is formatted for the data area's type: text for *CHAR, a number for *DEC, 0 or 1 for *LGL.",
       inputSchema: {
         type: "object",
         properties: {
-          library: { type: "string" },
-          dataArea: { type: "string" },
-          value: { type: "string" },
-          startPosition: { type: "number", default: 1 },
-          length: { type: "number" },
+          library: { type: "string", description: "Library of the data area." },
+          dataArea: { type: "string", description: "Data area name." },
+          value: { type: "string", description: "New value. *DEC takes a number such as 123.45; *LGL takes 0/1, true/false or *ON/*OFF." },
+          startPosition: { type: "number", description: "*CHAR only: first position to change. Default 1." },
+          length: { type: "number", description: "*CHAR only: how many positions to change. Default: the length of the value." },
           connectionName: { type: "string" }
         },
         required: ["library", "dataArea", "value"]
@@ -1428,15 +1453,16 @@ export function getTools() {
     },
     {
       name: "ibmi.journal.receivers.retention",
-      description: "Apply retention policy to detached journal receivers.",
+      description: "List, and with dryRun=false delete, a journal's detached receivers older than retentionDays. Only receivers that have been saved are deleted unless includeUnsaved=true.",
       inputSchema: {
         type: "object",
         properties: {
-          journalLibrary: { type: "string" },
-          journal: { type: "string" },
-          retentionDays: { type: "number" },
-          maxDeletes: { type: "number" },
-          dryRun: { type: "boolean", default: true },
+          journalLibrary: { type: "string", description: "Library of the journal." },
+          journal: { type: "string", description: "Journal name." },
+          retentionDays: { type: "number", description: "Receivers detached longer ago than this many days are candidates (1 to 36500)." },
+          maxDeletes: { type: "number", description: "Most receivers to delete in one call. Default 50, at most 500." },
+          dryRun: { type: "boolean", default: true, description: "true (the default) only lists the candidates; false deletes them." },
+          includeUnsaved: { type: "boolean", default: false, description: "Also delete receivers that were never saved. Their journal entries are lost for good." },
           connectionName: { type: "string" }
         },
         required: ["journalLibrary", "journal", "retentionDays"]
@@ -1454,7 +1480,7 @@ export function getTools() {
           qaudLimit: { type: "number" },
           outputPath: { type: "string" },
           sign: { type: "boolean", default: false },
-          signingKey: { type: "string" },
+          signingKey: { type: "string", description: "Key for sign=true. Prefer the environment variable MCP_FOR_I_EVIDENCE_SIGNING_KEY on the server: a key passed here is seen by the agent and its client." },
           includeRaw: { type: "boolean", default: false },
           connectionName: { type: "string" }
         }
@@ -1462,6 +1488,7 @@ export function getTools() {
     }
   ];
   return [...tools, ...toolModules.flatMap(module => module.tools)]
+    .map(withToolHelp)
     .map(withGuardedApprovalHint)
     .map(withApproveHostNote)
     .map(withSourceConnectionName)
@@ -1481,6 +1508,8 @@ export type ToolCallState = {
   personConfirmed?: boolean;
   /** Jobs the server ended by itself during this call (a test job, a stuck connection job), for the audit record. */
   serverEndedJobs?: Array<{ jobName: string; why: string; messageId?: string }>;
+  /** The policy of the connection this call works on, so CL a tool builds itself is checked against denyCommands. */
+  policy?: ConnectionPolicy;
 };
 
 /** Record that the server ended a job by itself in the tool call being handled, so the audit record shows it. */
@@ -1501,6 +1530,14 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
   }
   const connections = new ConnectionService(ctx.store);
   await enforceResourcePolicy(ctx, name, args);
+  const callState = toolCallStore.getStore();
+  if (callState && !callState.policy) {
+    try {
+      callState.policy = typeof (ctx as Partial<McpContext>).getPolicy === "function" ? ctx.getPolicy(args?.connectionName) : undefined;
+    } catch {
+      callState.policy = undefined;
+    }
+  }
   const toolModule = findToolModule(name);
   if (toolModule) return toolModule.handle(ctx, name, args);
   switch (name) {
@@ -1585,6 +1622,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       return result(`Connection ${args.name} updated`);
     }
     case "ibmi.connections.delete": {
+      if (!(await ctx.store.getConnection(String(args?.name || "")))) throw new Error(`Connection ${args?.name} not found`);
       await ctx.disconnect(args.name);
       await connections.delete(args.name);
       return result(`Connection ${args.name} deleted`);
@@ -1701,6 +1739,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
     }
     case "ibmi.qsys.members.write": {
       const conn = await ctx.ensureActive(args?.connectionName);
+      refuseProtectedLibrary(String(args?.library || ""), "writing members");
       await enforceWritable(ctx, conn, "qsys.write", args);
       const versionChecked = Boolean(args.expectedVersion || args.expectedSha256);
       let previous: MemberSnapshot | undefined;
@@ -1719,30 +1758,38 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
     }
     case "ibmi.qsys.members.create": {
       const conn = await ctx.ensureActive(args?.connectionName);
+      refuseProtectedLibrary(String(args?.library || ""), "creating members");
       await enforceWritable(ctx, conn, "qsys.write", args);
       await conn.content.createMember(args.library, args.sourceFile, args.member, args.srctype);
       return result("OK");
     }
     case "ibmi.qsys.members.rename": {
       const conn = await ctx.ensureActive(args?.connectionName);
+      refuseProtectedLibrary(String(args?.library || ""), "renaming members");
       await enforceWritable(ctx, conn, "members.rename", args);
       await conn.content.renameMember(args.library, args.sourceFile, args.member, args.newMember);
       return result("OK");
     }
     case "ibmi.qsys.members.delete": {
       const conn = await ctx.ensureActive(args?.connectionName);
+      refuseProtectedLibrary(String(args?.library || ""), "deleting members");
       await enforceWritable(ctx, conn, "members.delete", args);
       await conn.content.deleteMember(args.library, args.sourceFile, args.member);
       return result("OK");
     }
     case "ibmi.qsys.sourcefiles.create": {
       const conn = await ctx.ensureActive(args?.connectionName);
+      refuseProtectedLibrary(String(args?.library || ""), "creating source files");
       await enforceWritable(ctx, conn, "qsys.write", args);
       await conn.content.createSourceFile(args.library, args.sourceFile, args.rcdlen || 112);
       return result("OK");
     }
     case "ibmi.qsys.libraries.create": {
       const conn = await ctx.ensureActive(args?.connectionName);
+      // Names starting with Q or # are IBM's own, like the libraries a delete refuses.
+      if (isReservedLibraryName(String(args?.library || ""))) {
+        throw new Error(`Refused: ${String(args?.library).toUpperCase()} is a name reserved for system libraries`);
+      }
       await enforceWritable(ctx, conn, "qsys.write", args);
       await conn.content.createLibrary(args.library);
       return result("OK");
@@ -1794,7 +1841,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
     }
     case "ibmi.ifs.delete": {
       const conn = await ctx.ensureActive(args?.connectionName);
-      await enforceWritable(ctx, conn, "ifs.delete", args);
+      // A path that would be refused is refused before the person is asked.
       const deletePath = assertSafeIfsDeletePath(args.path);
       if (args.recursive) {
         // A recursive delete removes a whole tree, so it must be deep enough and confirmed.
@@ -1805,6 +1852,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
           throw new Error("ifs.delete refused: recursive deletes need confirmPath set to the exact path being deleted");
         }
       }
+      await enforceWritable(ctx, conn, "ifs.delete", args);
       const flag = args.recursive ? "-rf" : "-f";
       requireCommandSuccess(await conn.sendCommand({ command: `rm ${flag} ${Tools.escapePath(deletePath)}` }), "rm");
       return result("OK");
@@ -1908,12 +1956,22 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
     }
     case "ibmi.search.ifs": {
       const conn = await ctx.ensureActive(args?.connectionName);
-      const data = await Search.searchIFS(conn, args.path, args.term);
+      const timeoutMs = clampNumber(args?.timeoutMs, 60000, 1000, 600000);
+      const data = await withTimeout(
+        Search.searchIFS(conn, args.path, args.term, clampNumber(args?.maxResults, 2000, 1, 20000)),
+        timeoutMs,
+        `ibmi.search.ifs timed out after ${timeoutMs}ms. Search a narrower path.`
+      );
       return json(data ?? { term: args.term, hits: [] });
     }
     case "ibmi.find.ifs": {
       const conn = await ctx.ensureActive(args?.connectionName);
-      const data = await Search.findIFS(conn, args.path, args.term);
+      const timeoutMs = clampNumber(args?.timeoutMs, 60000, 1000, 600000);
+      const data = await withTimeout(
+        Search.findIFS(conn, args.path, args.term, clampNumber(args?.maxResults, 2000, 1, 20000)),
+        timeoutMs,
+        `ibmi.find.ifs timed out after ${timeoutMs}ms. Look under a narrower path.`
+      );
       return json(data ?? { term: args.term, hits: [] });
     }
     case "ibmi.actions.list": {
@@ -1971,10 +2029,10 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       const name = getConnectionName(ctx, args);
       const conn = await ctx.store.getConnection(name);
       if (!conn) throw new Error(`Connection ${name} not found`);
-      const list = conn.settings?.libraryList || [];
+      const active = await ctx.ensureActive(name);
+      const list = await libraryListToChange(active, conn.settings?.libraryList);
       const lib = String(args.library).toUpperCase();
       if (!list.includes(lib)) list.push(lib);
-      const active = await ctx.ensureActive(name);
       await enforceWritable(ctx, active, "qsys.write", args);
       await updateConnectionSettings(ctx, name, { libraryList: list });
       const applied = args.applyToJob ? await applyLibraryList(active, list, conn.settings?.currentLibrary) : undefined;
@@ -1984,8 +2042,8 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       const name = getConnectionName(ctx, args);
       const conn = await ctx.store.getConnection(name);
       if (!conn) throw new Error(`Connection ${name} not found`);
-      const list = (conn.settings?.libraryList || []).filter(l => l !== String(args.library).toUpperCase());
       const active = await ctx.ensureActive(name);
+      const list = (await libraryListToChange(active, conn.settings?.libraryList)).filter(l => l !== String(args.library).toUpperCase());
       await enforceWritable(ctx, active, "qsys.write", args);
       await updateConnectionSettings(ctx, name, { libraryList: list });
       const applied = args.applyToJob ? await applyLibraryList(active, list, conn.settings?.currentLibrary) : undefined;
@@ -2062,7 +2120,19 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       const conn = await ctx.ensureActive(args?.connectionName);
       await enforceWritable(ctx, conn, "deploy.sync", args);
       const localPath = await guardLocalPath(ctx, args.localPath, "read");
-      await conn.client!.putDirectory(localPath, args.remotePath, { recursive: true, concurrency: 5 });
+      const failed: Array<{ path: string; message: string }> = [];
+      let uploaded = 0;
+      const complete = await conn.client!.putDirectory(localPath, args.remotePath, {
+        recursive: true,
+        concurrency: 5,
+        tick: (localFile: string, _remoteFile: string, error?: Error | null) => {
+          if (error) failed.push({ path: localFile, message: error.message || String(error) });
+          else uploaded += 1;
+        }
+      });
+      if (!complete || failed.length > 0) {
+        return jsonError(`deploy.uploadDirectory did not upload everything: ${failed.length} file(s) failed`, { uploaded, failed });
+      }
       return result("OK");
     }
     case "ibmi.deploy.uploadFiles": {
@@ -2144,7 +2214,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
     case "ibmi.debug.status": {
       const conn = await ctx.ensureActive(args?.connectionName);
       const port = clampNumber(conn.getConfig().debugPort, 8005, 1, 65535);
-      const rows = await conn.runSQL(`select job_name, local_port from qsys2.netstat_job_info where local_port = ${port} and remote_address = '0.0.0.0' fetch first 1 row only`);
+      const rows = await conn.runSQL(`select job_name, local_port from qsys2.netstat_job_info where local_port = ${port} and remote_address in ('0.0.0.0', '::') fetch first 1 row only`);
       if (rows.length === 0) return json({ running: false, port });
       return json({ running: true, port, job: rows[0].JOB_NAME });
     }
@@ -2173,12 +2243,13 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
     }
     case "ibmi.deploy.sync": {
       const conn = await ctx.ensureActive(args?.connectionName);
-      await enforceWritable(ctx, conn, "deploy.sync", args);
+      const dryRun = Boolean(args.dryRun);
+      // A dry run only compares: it changes nothing, so it neither asks nor is refused on a read-only connection.
+      if (!dryRun) await enforceWritable(ctx, conn, "deploy.sync", args);
       const localPath = await guardLocalPath(ctx, args.localPath, "read");
       const remotePath = String(args.remotePath);
       const method = normalizeDeployMethod(args.method);
       const overwrite = Boolean(args.overwrite);
-      const dryRun = Boolean(args.dryRun);
       const deleteExtraRemote = Boolean(args.deleteExtraRemote);
       if (deleteExtraRemote && (method === "gitChanged" || method === "selection")) {
         throw new Error(`deleteExtraRemote is only supported with method "all" or "changed"`);
@@ -2496,6 +2567,11 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       const began = Date.now();
       const cmdResult = await runClCommand(conn, command, environment, cwd, timeoutMs);
       const timedOut = clTimedOut(cmdResult);
+      // A command that worked says what it did in the job log ("Object X created"). In the connection's own job
+      // those messages can be read back; in a job of its own they are gone with it.
+      const messages = environment === "ile" && cmdResult?.code === 0 && connectionJobName(conn)
+        ? await clCompletionMessages(conn, Math.ceil((Date.now() - began) / 1000) + 1)
+        : undefined;
 
       log("info", "audit.cl.run", { connectionName: args?.connectionName || ctx.activeName, environment });
       const connectionName = getConnectionName(ctx, args);
@@ -2522,6 +2598,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
         timeoutMs,
         environment,
         ...cmdResult,
+        ...(messages?.length ? { messages } : {}),
         ...(submittedJob ? { submittedJob } : {}),
         // A program run here can leave a job waiting on a message; that job cannot say so itself.
         ...notice
@@ -2600,6 +2677,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
         subsystem: args?.subsystem,
         userName: args?.userName,
         status: args?.status,
+        includeNotActive: Boolean(args?.includeNotActive),
         limit
       });
       return json(rows);
@@ -2608,8 +2686,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       const conn = await ctx.ensureActive(args?.connectionName);
       await enforceWritable(ctx, conn, "qsys.write", args);
       const jobName = requireJobName(args.jobName);
-      const hold = Boolean(args?.holdOnJobQueue) ? "*JOBQ" : "*NO";
-      const command = `HLDJOB JOB(${jobName}) HOLD(${hold})`;
+      const command = `HLDJOB JOB(${jobName}) SPLFILE(${Boolean(args?.holdSpooledFiles) ? "*YES" : "*NO"})`;
       const cmdResult = await runClCommand(conn, command, "ile", undefined, 45000);
       return commandOutcome({ ok: cmdResult.code === 0, command, ...cmdResult });
     }
@@ -2641,7 +2718,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
     case "ibmi.subsystems.list": {
       const conn = await ctx.ensureActive(args?.connectionName);
       const limit = clampNumber(args?.limit, 200, 1, 5000);
-      const rows = await querySubsystemSummary(conn, limit);
+      const rows = await querySubsystemSummary(conn, limit, Boolean(args?.includeInactive));
       return json(rows);
     }
     case "ibmi.subsystems.status": {
@@ -2649,9 +2726,13 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       const subsystem = requireIbmObjectName(args.subsystem, "subsystem");
       const limit = clampNumber(args?.limit, 500, 1, 5000);
       const rows = await queryJobs(conn, { subsystem, limit });
+      const info = (await querySubsystemInfo(conn, subsystem).catch(() => []))[0];
       return json({
         subsystem,
-        activeJobs: rows.length,
+        // Without the system's own answer, jobs running in it are the only sign it is active.
+        status: info?.status ?? (rows.length > 0 ? "ACTIVE" : null),
+        ...(info ? { library: info.library, maximumActiveJobs: info.maximumActiveJobs, monitorJob: info.monitorJob, text: info.text } : {}),
+        activeJobs: info?.activeJobs ?? rows.length,
         jobs: rows
       });
     }
@@ -2733,7 +2814,8 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       const conn = await ctx.ensureActive(args?.connectionName);
       const library = requireIbmObjectName(args.library, "library");
       const object = requireIbmObjectName(args.object, "object");
-      const objectType = String(args?.objectType || "*FILE").toUpperCase();
+      const objectType = args?.objectType ? String(args.objectType).trim().toUpperCase() : undefined;
+      if (objectType && !/^\*[A-Z0-9]{1,9}$/.test(objectType)) throw new Error(`Invalid objectType: ${args.objectType}`);
       const limit = clampNumber(args?.limit, 500, 1, 5000);
       const rows = await queryObjectAuthorities(conn, { library, object, objectType, limit });
       return json(rows);
@@ -2996,7 +3078,10 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       const journalLibrary = requireIbmObjectName(args.journalLibrary, "journalLibrary");
       const journal = requireIbmObjectName(args.journal, "journal");
       const objectPath = requireIfsPath(args.path, "path");
-      const command = `STRJRNOBJ OBJ((${quoteClString(objectPath)} ${objectType})) JRN(${journalLibrary}/${journal})`;
+      // Stream files and directories are journaled with STRJRN (STRJRNOBJ is for data areas and data queues).
+      // A directory's own entry is journaled, and objects created in it later inherit journaling.
+      const journalPath = `/QSYS.LIB/${journalLibrary}.LIB/${journal}.JRN`;
+      const command = `STRJRN OBJ((${quoteClString(objectPath)})) JRN(${quoteClString(journalPath)})${objectType === "*DIR" ? " INHERIT(*YES)" : ""}`;
       const cmdResult = await runClCommand(conn, command, "ile", undefined, 45000);
       return commandOutcome({
         ok: cmdResult.code === 0,
@@ -3007,9 +3092,9 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
     case "ibmi.journal.endIfs": {
       const conn = await ctx.ensureActive(args?.connectionName);
       await enforceWritable(ctx, conn, "journal.end", args);
-      const objectType = requireIfsJournalObjectType(args?.objectType);
       const objectPath = requireIfsPath(args.path, "path");
-      const command = `ENDJRNOBJ OBJ((${quoteClString(objectPath)} ${objectType}))`;
+      requireIfsJournalObjectType(args?.objectType);
+      const command = `ENDJRN OBJ((${quoteClString(objectPath)}))`;
       const cmdResult = await runClCommand(conn, command, "ile", undefined, 45000);
       return commandOutcome({
         ok: cmdResult.code === 0,
@@ -3026,7 +3111,10 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       // The schema documents dryRun as defaulting to true; only an explicit
       // dryRun=false may delete receivers.
       const dryRun = args?.dryRun === undefined || args?.dryRun === null ? true : Boolean(args.dryRun);
+      const includeUnsaved = Boolean(args?.includeUnsaved);
       if (!dryRun) {
+        // The delete is asked for once, here. Read-only connections and the read-only profile still refuse it.
+        await enforceWritableForPerson(ctx, conn, "qsys.write", args);
         await requireDangerousApproval(
           ctx,
           "journal.receivers.delete",
@@ -3040,22 +3128,34 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
         journal,
         retentionDays
       });
-      const candidates = plan.candidates.slice(0, maxDeletes);
+      // A receiver that was never saved is the only copy of its entries: left alone unless asked for by name.
+      const unsaved = plan.candidates.filter((candidate: RetentionCandidate) => !candidate.saveTimestamp);
+      const eligible: RetentionCandidate[] = includeUnsaved ? plan.candidates : plan.candidates.filter((candidate: RetentionCandidate) => candidate.saveTimestamp);
+      const candidates = eligible.slice(0, maxDeletes);
       if (dryRun || candidates.length === 0) {
         return json({
           ok: true,
           dryRun,
           retentionDays,
           maxDeletes,
-          totalCandidates: plan.candidates.length,
+          includeUnsaved,
+          totalCandidates: eligible.length,
+          skippedUnsaved: includeUnsaved ? [] : unsaved,
           candidates
         });
       }
 
-      await enforceWritable(ctx, conn, "qsys.write", args);
+      const retentionPolicy = ctx.getPolicy(args?.connectionName);
       const deleted: Array<{ receiverLibrary: string; receiver: string; ok: boolean; error?: string }> = [];
       for (const candidate of candidates) {
-        const command = `DLTJRNRCV JRNRCV(${candidate.receiverLibrary}/${candidate.receiver}) DLTOPT(*IGNINQMSG)`;
+        // The receivers can live in another library than the journal: that library answers to the library lists too.
+        const libraryReason = checkLibrary(retentionPolicy, candidate.receiverLibrary);
+        if (libraryReason) {
+          deleted.push({ receiverLibrary: candidate.receiverLibrary, receiver: candidate.receiver, ok: false, error: `Blocked by policy: ${libraryReason}` });
+          continue;
+        }
+        // The system asks before it deletes an unsaved receiver; only a call that asked for those answers it.
+        const command = `DLTJRNRCV JRNRCV(${candidate.receiverLibrary}/${candidate.receiver})${candidate.saveTimestamp ? "" : " DLTOPT(*IGNINQMSG)"}`;
         const result = await runClCommand(conn, command, "ile", undefined, 45000);
         deleted.push({
           receiverLibrary: candidate.receiverLibrary,
@@ -3070,7 +3170,9 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
         dryRun: false,
         retentionDays,
         maxDeletes,
-        totalCandidates: plan.candidates.length,
+        includeUnsaved,
+        totalCandidates: eligible.length,
+        skippedUnsaved: includeUnsaved ? [] : unsaved,
         deleted
       });
     }
@@ -3128,6 +3230,26 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
   throw new Error(`Unknown tool: ${name}`);
 }
 
+/**
+   * The library list an add or remove starts from: the one saved for the
+   * connection, or, when none is saved, the user part of the list the job
+   * really has. Starting from nothing would make a one-library list that
+   * replaces everything the job had.
+   */
+async function libraryListToChange(active: any, stored: string[] | undefined): Promise<string[]> {
+  if (Array.isArray(stored) && stored.length > 0) return [...stored];
+  const configured = active.getConfig?.()?.libraryList;
+  if (Array.isArray(configured) && configured.length > 0) return configured.map((l: unknown) => String(l).toUpperCase());
+  try {
+    const rows: any[] = await active.runSQL(
+      "select system_schema_name from qsys2.library_list_info where type = 'USER' order by ordinal_position"
+    );
+    return (rows || []).map(row => String(row.SYSTEM_SCHEMA_NAME || "").trim().toUpperCase()).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 async function listActions(ctx: McpContext) {
   const builtins = Object.values(LocalLanguageActions).flat();
   const custom = await ctx.store.listActions();
@@ -3137,8 +3259,10 @@ async function listActions(ctx: McpContext) {
 export async function resolveAction(ctx: McpContext, args: any): Promise<Action | undefined> {
   if (args.action) return args.action as Action;
   if (!args.actionName) return undefined;
-  const actions = await listActions(ctx);
-  return actions.find(a => a.name === args.actionName);
+  // A saved action wins over a built-in one of the same name.
+  const custom = await ctx.store.listActions();
+  return custom.find(a => a.name === args.actionName)
+    ?? Object.values(LocalLanguageActions).flat().find(a => a.name === args.actionName);
 }
 
 type ClCommandResult = {
@@ -3160,12 +3284,24 @@ function qshLiblistCommands(conn: any): string[] {
 }
 
 export async function runClCommand(conn: any, command: string, environment: string, cwd: string | undefined, timeoutMs: number): Promise<ClCommandResult> {
+  // CL a tool builds itself (HLDJOB, ENDJRNPF, DLTJRNRCV ...) is stopped by denyCommands like CL an agent writes.
+  const callPolicy = toolCallStore.getStore()?.policy;
+  if (callPolicy && environment === "ile") {
+    const denied = checkClDenied(callPolicy, command);
+    if (denied) throw new Error(`Blocked by policy: ${denied}`);
+  }
+  // A shell command that runs past the time limit is reported like an ILE one: a result, not a thrown error.
+  const shellTimeout = (err: any): ClCommandResult => {
+    const message = err?.message || String(err);
+    if (!/timed out/i.test(message)) throw err;
+    return { code: 1, signal: null, stdout: "", stderr: `${message}. It was not stopped and may still be running on the system.`, command };
+  };
   if (environment === "pase") {
-    return await withTimeout(
+    return await (withTimeout(
       conn.sendCommand({ command, directory: cwd }),
       timeoutMs,
       `CL command timed out after ${timeoutMs}ms`
-    ) as ClCommandResult;
+    ) as Promise<ClCommandResult>).catch(shellTimeout);
   }
   if (environment === "qsh") {
     // qsh runs in its own job, started from a job description (often
@@ -3173,11 +3309,11 @@ export async function runClCommand(conn: any, command: string, environment: stri
     // list. Set it in the same qsh invocation so the command (a compile and
     // its /COPY lookups) resolves *LIBL the way the connection says.
     const liblist = qshLiblistCommands(conn);
-    return await withTimeout(
+    return await (withTimeout(
       conn.sendQsh({ command: liblist.length ? `${liblist.join(" && ")} && ${command}` : command, directory: cwd }),
       timeoutMs,
       `CL command timed out after ${timeoutMs}ms`
-    ) as ClCommandResult;
+    ) as Promise<ClCommandResult>).catch(shellTimeout);
   }
 
   try {
@@ -3185,6 +3321,28 @@ export async function runClCommand(conn: any, command: string, environment: stri
     return { code: 0, signal: null, stdout: "", stderr: "", command };
   } catch (err: any) {
     return { code: 1, signal: null, stdout: "", stderr: err?.message || String(err), command };
+  }
+}
+
+/** The messages the connection's job logged in the last few seconds, oldest first. Empty when they cannot be read. */
+async function clCompletionMessages(conn: any, withinSeconds: number) {
+  try {
+    const rows: any[] = await runSqlWithTimeout(
+      conn,
+      `select message_id, message_type, message_text from table(qsys2.joblog_info('*')) x ` +
+      `where message_timestamp >= current timestamp - ${Math.max(1, Math.floor(withinSeconds))} seconds ` +
+      `and message_type in ('COMPLETION', 'INFORMATIONAL', 'DIAGNOSTIC') and coalesce(message_id, '') <> 'MCH3401' ` +
+      `order by ordinal_position desc fetch first 10 rows only`,
+      5000,
+      "Reading the command's messages timed out"
+    );
+    return (rows || []).reverse().map(row => ({
+      id: toNullableString(row.MESSAGE_ID),
+      type: toNullableString(row.MESSAGE_TYPE),
+      text: toNullableString(row.MESSAGE_TEXT)
+    }));
+  } catch {
+    return [];
   }
 }
 
@@ -3258,12 +3416,15 @@ type JobQueryOptions = {
   subsystem?: string;
   userName?: string;
   status?: string;
+  /** Also list jobs on a job queue and ended jobs that still have output. */
+  includeNotActive?: boolean;
   limit: number;
 };
 
 async function queryJobs(conn: any, options: JobQueryOptions) {
   const scanLimit = Math.min(options.limit * 5, 5000);
   const rows: any[] = [];
+  let activeFailed = false;
 
   const activeWhere = buildJobWhereClause(options, {
     subsystem: "SUBSYSTEM",
@@ -3277,7 +3438,12 @@ async function queryJobs(conn: any, options: JobQueryOptions) {
     rows.push(...activeRows.map((row: any) => normalizeActiveJobRow(row)));
   } catch {
     // Continue with job_info fallback.
+    activeFailed = true;
   }
+
+  // Active jobs are the answer unless the caller asked for the others too, or
+  // the active-job service is not there.
+  if (!options.includeNotActive && !activeFailed) return rows.slice(0, options.limit);
 
   const allWhere = buildJobWhereClause(options, {
     subsystem: "JOB_SUBSYSTEM",
@@ -3285,8 +3451,10 @@ async function queryJobs(conn: any, options: JobQueryOptions) {
     status: "JOB_STATUS"
   });
   try {
+    const userFilter = String(options.userName || "").trim().toUpperCase();
     const allRows = await conn.runSQL(
-      `select * from table(qsys2.job_info('*ALL'))${allWhere} fetch first ${scanLimit} rows only`
+      `select * from table(qsys2.job_info(job_status_filter => '${activeFailed && !options.includeNotActive ? "*ACTIVE" : "*ALL"}'` +
+      `${userFilter ? `, job_user_filter => ${Tools.sqlString(userFilter)}` : ""}))${allWhere} fetch first ${scanLimit} rows only`
     );
     const seen = new Set(rows.map((row: any) => String(row.jobName || "")));
     for (const row of allRows.map((raw: any) => normalizeActiveJobRow(raw))) {
@@ -3322,7 +3490,36 @@ function buildJobWhereClause(
   return predicates.length > 0 ? ` where ${predicates.join(" and ")}` : "";
 }
 
-async function querySubsystemSummary(conn: any, limit: number) {
+/** Subsystems as the system reports them (QSYS2.SUBSYSTEM_INFO): one named, or all. */
+async function querySubsystemInfo(conn: any, subsystem?: string, includeInactive = true) {
+  const predicates = [
+    subsystem ? `subsystem_description = ${Tools.sqlString(subsystem)}` : "",
+    includeInactive ? "" : "status = 'ACTIVE'"
+  ].filter(Boolean);
+  const rows: any[] = await conn.runSQL(
+    `select subsystem_description, subsystem_description_library, status, current_active_jobs, maximum_active_jobs, ` +
+    `subsystem_monitor_job, text_description from qsys2.subsystem_info` +
+    `${predicates.length ? ` where ${predicates.join(" and ")}` : ""} order by subsystem_description`
+  );
+  return (rows || []).map(row => ({
+    subsystem: toNullableString(row.SUBSYSTEM_DESCRIPTION),
+    library: toNullableString(row.SUBSYSTEM_DESCRIPTION_LIBRARY),
+    status: toNullableString(row.STATUS),
+    activeJobs: toNullableNumber(row.CURRENT_ACTIVE_JOBS) ?? 0,
+    // No limit comes back as null and stays null: 0 would read as "no jobs allowed".
+    maximumActiveJobs: row.MAXIMUM_ACTIVE_JOBS === null || row.MAXIMUM_ACTIVE_JOBS === undefined ? null : toNullableNumber(row.MAXIMUM_ACTIVE_JOBS),
+    monitorJob: toNullableString(row.SUBSYSTEM_MONITOR_JOB),
+    text: toNullableString(row.TEXT_DESCRIPTION)
+  }));
+}
+
+async function querySubsystemSummary(conn: any, limit: number, includeInactive = false) {
+  try {
+    const subsystems = await querySubsystemInfo(conn, undefined, includeInactive);
+    if (subsystems.length > 0) return subsystems.slice(0, limit);
+  } catch {
+    // An older release without SUBSYSTEM_INFO: count the active jobs instead.
+  }
   const jobs = await queryJobs(conn, { limit: 5000 });
   const counts = new Map<string, number>();
   for (const job of jobs) {
@@ -3411,7 +3608,7 @@ async function querySpoolEntries(conn: any, options: SpoolQueryOptions) {
     const filters = [
       options.outputQueue ? `output_queue = ${Tools.sqlString(options.outputQueue)}` : "",
       options.outputQueueLibrary ? `output_queue_library = ${Tools.sqlString(options.outputQueueLibrary)}` : "",
-      options.jobName && !qualifiedJob ? `job_name = ${Tools.sqlString(options.jobName)}` : ""
+      options.jobName && !qualifiedJob ? `job_name like ${Tools.sqlString(`%/${options.jobName}`)}` : ""
     ].filter(Boolean);
     queries.push(`select * from table(qsys2.spooled_file_info(${params})) x${filters.length ? ` where ${filters.join(" and ")}` : ""} order by creation_timestamp desc fetch first ${limit} rows only`);
   }
@@ -3507,19 +3704,17 @@ function normalizeLockEntry(row: Record<string, unknown>) {
 type ObjectAuthorityOptions = {
   library: string;
   object: string;
-  objectType: string;
+  objectType?: string;
   limit: number;
 };
 
 async function queryObjectAuthorities(conn: any, options: ObjectAuthorityOptions) {
   const rows = await conn.runSQL(
-    `select * from qsys2.object_privileges where upper(object_schema)=${Tools.sqlString(options.library)} and upper(object_name)=${Tools.sqlString(options.object)} fetch first ${options.limit} rows only`
+    `select * from qsys2.object_privileges where object_schema=${Tools.sqlString(options.library)} and object_name=${Tools.sqlString(options.object)}` +
+    // The type is part of the query, so the row limit counts only rows of the type asked for.
+    `${options.objectType ? ` and object_type=${Tools.sqlString(options.objectType)}` : ""} fetch first ${options.limit} rows only`
   );
-  let normalized = rows.map(normalizeObjectAuthorityRow);
-  if (options.objectType) {
-    normalized = normalized.filter((row: any) => !row.objectType || row.objectType === options.objectType);
-  }
-  return normalized;
+  return rows.map(normalizeObjectAuthorityRow);
 }
 
 function normalizeObjectAuthorityRow(row: Record<string, unknown>) {
@@ -3531,7 +3726,9 @@ function normalizeObjectAuthorityRow(row: Record<string, unknown>) {
     grantee: toNullableString(pickFirst(row, ["GRANTEE", "AUTHORIZATION_NAME"])),
     grantor: toNullableString(pickFirst(row, ["GRANTOR"])),
     authority: toNullableString(pickFirst(row, ["OBJECT_AUTHORITY", "DATA_AUTHORITY", "PRIVILEGE_TYPE"])),
-    inherited: toNullableString(pickFirst(row, ["IS_GRANTABLE", "INHERITED"])),
+    owner: toNullableString(pickFirst(row, ["OWNER"])),
+    primaryGroup: toNullableString(pickFirst(row, ["PRIMARY_GROUP"])),
+    authorizationList: toNullableString(pickFirst(row, ["AUTHORIZATION_LIST"])),
     raw: row
   };
 }
@@ -4286,7 +4483,8 @@ function buildChangeDataAreaCommand(
 ) {
   const target = `${library}/${dataArea}`;
   const type = String(info?.type || "*CHAR").trim().toUpperCase();
-  const substringRequested = args?.startPosition !== undefined || args?.length !== undefined;
+  // startPosition 1 with no length is what a client sends when it fills in defaults: not a request for part of the value.
+  const substringRequested = (args?.startPosition !== undefined && Number(args.startPosition) !== 1) || args?.length !== undefined;
   if (type === "*DEC") {
     if (substringRequested) throw new Error("startPosition and length are only valid for *CHAR data areas");
     const text = value.trim();
@@ -4569,12 +4767,24 @@ async function refineComparisonByHash(conn: any, comparison: DeployComparison): 
 
 async function listLocalFiles(root: string): Promise<Map<string, DeployFileMeta>> {
   const resolvedRoot = path.resolve(root);
+  const realRoot = await fs.realpath(resolvedRoot).catch(() => resolvedRoot);
   const results = new Map<string, DeployFileMeta>();
   async function walk(dir: string) {
     const entries = await fs.readdir(dir, { withFileTypes: true });
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
       const rel = path.relative(resolvedRoot, full).replace(/\\/g, "/");
+      // A version-control folder is never part of a deploy.
+      if (isVersionControlPath(rel)) continue;
+      if (entry.isSymbolicLink()) {
+        // A link is followed only to a file inside the folder being deployed: one that leads outside it would
+        // upload a file the folder check never saw, and a linked folder is not walked.
+        const real = await fs.realpath(full).catch(() => undefined);
+        const stat = real ? await fs.stat(real).catch(() => undefined) : undefined;
+        const inside = real !== undefined && (real === realRoot || real.startsWith(realRoot + path.sep));
+        if (inside && stat?.isFile()) results.set(rel, { path: rel, size: stat.size });
+        continue;
+      }
       if (entry.isDirectory()) {
         await walk(full);
       } else {
@@ -4587,7 +4797,18 @@ async function listLocalFiles(root: string): Promise<Map<string, DeployFileMeta>
   return results;
 }
 
+/** .git, .svn and .hg folders: never uploaded, compared or deleted by a deploy. */
+export function isVersionControlPath(relativePath: string) {
+  return /(^|\/)\.(git|svn|hg)(\/|$)/.test(String(relativePath || "").replace(/\\/g, "/"));
+}
+
 async function listRemoteFiles(conn: any, remoteRoot: string): Promise<Map<string, DeployFileMeta>> {
+  const all = await listAllRemoteFiles(conn, remoteRoot);
+  for (const rel of [...all.keys()]) if (isVersionControlPath(rel)) all.delete(rel);
+  return all;
+}
+
+async function listAllRemoteFiles(conn: any, remoteRoot: string): Promise<Map<string, DeployFileMeta>> {
   const normalizedRoot = remoteRoot.replace(/\/$/, "");
   const find = conn.remoteFeatures.find || "/QOpenSys/pkgs/bin/find";
   const stat = conn.remoteFeatures.stat;
@@ -5032,7 +5253,10 @@ async function enforcePolicyOperation(ctx: McpContext, operation: string, args: 
   if (isShellOperation(args)) {
     await requireConfirmation(ctx, policy, "shell.run", args, false, promptFacts(policy, "shell.run", args, conn));
   } else if (requiresApproval(policy, base) || (base !== operation && requiresApproval(policy, operation))) {
-    await requireConfirmation(ctx, policy, base, args, base !== "ifs.delete", promptFacts(policy, operation, args, conn));
+    // "Allow for this session" covers routine work only. A delete, an end, a rename or a move, and CL or SQL that
+    // host mode would call critical (DLTLIB, DROP TABLE ...), ask every time, whatever was allowed before.
+    const facts = promptFacts(policy, operation, args, conn);
+    await requireConfirmation(ctx, policy, base, args, base !== "ifs.delete" && !facts.critical, facts);
   }
 }
 
@@ -5168,6 +5392,8 @@ type PromptFacts = {
  */
 export async function requireDangerousApproval(ctx: McpContext, operation: string, args: any, approveMessage: string) {
   const policy = ctx.getPolicy(args?.connectionName);
+  // Read-only means no change at all, however it is approved.
+  if (policy.profile === "read-only") throw new Error(`Blocked by policy (${policy.profile}): ${operation}`);
   if (policy.profile === "guarded") {
     if (policy.approvalMode === "host") {
       await hostApprove(ctx, policy, operation, args);
@@ -5257,6 +5483,8 @@ function requireJournalEntryType(value: unknown) {
   return entryType;
 }
 
+type RetentionCandidate = { receiverLibrary: string; receiver: string; attachTimestamp: string | null; detachTimestamp: string | null; saveTimestamp: string | null };
+
 type JournalRetentionPlanOptions = {
   journalLibrary: string;
   journal: string;
@@ -5272,6 +5500,7 @@ async function planJournalReceiverRetention(conn: any, options: JournalRetention
       receiver: string | null;
       attachTimestamp: string | null;
       detachTimestamp: string | null;
+      saveTimestamp: string | null;
     }) => {
       if (!row.receiverLibrary || !row.receiver) return false;
       if (!row.detachTimestamp) return false;
@@ -5283,11 +5512,13 @@ async function planJournalReceiverRetention(conn: any, options: JournalRetention
       receiver: string | null;
       attachTimestamp: string | null;
       detachTimestamp: string | null;
+      saveTimestamp: string | null;
     }) => ({
       receiverLibrary: row.receiverLibrary!,
       receiver: row.receiver!,
       attachTimestamp: row.attachTimestamp,
-      detachTimestamp: row.detachTimestamp
+      detachTimestamp: row.detachTimestamp,
+      saveTimestamp: row.saveTimestamp
     }));
   return {
     journalLibrary: options.journalLibrary,
@@ -5318,7 +5549,8 @@ function normalizeJournalReceiverInfoRow(row: Record<string, unknown>) {
     receiverLibrary: toNullableString(pickFirst(row, ["JOURNAL_RECEIVER_LIBRARY", "RECEIVER_LIBRARY", "JRNRCV_LIBRARY"])),
     receiver: toNullableString(pickFirst(row, ["JOURNAL_RECEIVER", "JOURNAL_RECEIVER_NAME", "RECEIVER_NAME", "JRNRCV_NAME"])),
     attachTimestamp: toNullableString(pickFirst(row, ["ATTACH_TIMESTAMP", "ATTACHED_TIMESTAMP"])),
-    detachTimestamp: toNullableString(pickFirst(row, ["DETACH_TIMESTAMP", "DETACHED_TIMESTAMP"]))
+    detachTimestamp: toNullableString(pickFirst(row, ["DETACH_TIMESTAMP", "DETACHED_TIMESTAMP"])),
+    saveTimestamp: toNullableString(pickFirst(row, ["SAVE_TIMESTAMP", "SAVED_TIMESTAMP"]))
   };
 }
 
@@ -5522,11 +5754,37 @@ const APPROVAL_HINT_TOOLS = new Set([
 const APPROVE_DESCRIPTION = "Only used when the connection's approvalMode is \"agent\". By default the user is asked to confirm guarded operations and this flag is ignored.";
 const APPROVE_HOST_NOTE = "Ignored when the connection's approvalMode is \"host\".";
 
-/** Every approve parameter says that host mode ignores it. */
+/**
+ * Gives the agent the words the documentation has for a tool: a description
+ * for every parameter the code left without one, and the documentation's
+ * summary where the code's own description is only a few words. What the
+ * code says itself is never replaced.
+ */
+function withToolHelp(tool: any) {
+  const help = TOOL_HELP[tool.name];
+  if (!help) return tool;
+  const properties = tool.inputSchema?.properties;
+  const described: Record<string, any> = {};
+  for (const [name, schema] of Object.entries<any>(properties || {})) {
+    if (!schema || typeof schema !== "object" || schema.description || !help.params[name]) continue;
+    described[name] = { ...schema, description: help.params[name] };
+  }
+  const filled = Object.keys(described).length > 0 ? { ...properties, ...described } : undefined;
+  const terse = String(tool.description || "").trim().length < 45 && help.summary.length > String(tool.description || "").trim().length;
+  if (!filled && !terse) return tool;
+  return {
+    ...tool,
+    ...(terse ? { description: help.summary } : {}),
+    ...(filled ? { inputSchema: { ...tool.inputSchema, properties: filled } } : {})
+  };
+}
+
+/** Every approve parameter says when it counts, and that host mode ignores it. */
 function withApproveHostNote(tool: any) {
   const approve = tool.inputSchema?.properties?.approve;
   if (!approve) return tool;
-  const description = approve.description ? `${String(approve.description).trim()} ${APPROVE_HOST_NOTE}` : APPROVE_HOST_NOTE;
+  const own = String(approve.description || APPROVE_DESCRIPTION).trim();
+  const description = `${own} ${APPROVE_HOST_NOTE}`;
   return {
     ...tool,
     inputSchema: {

@@ -136,6 +136,7 @@ Records written by older versions (version 1, without a key) are checked with th
 Limits:
 
 - At most 5000 records per export. Use `since` to export in parts.
+- `since` must be a date and time, such as `2026-12-01T00:00:00Z`. Anything else is an error, in [ibmi.audit.list](tool:ibmi.audit.list) too.
 - The file must be inside the allowed local roots (by default the working directory and your home directory). The mcp-for-i config directory is refused, so you cannot export into the audit folder itself.
 - An existing file is overwritten.
 
@@ -162,9 +163,10 @@ Approval for a real purge depends on the active connection's policy:
 | `guarded`, prompt mode (default, also when no connection is active) | You confirm, every time |
 | `guarded`, agent mode | `approve: true` |
 | `guarded`, host mode | You confirm (`audit.purge` is in the default `alwaysConfirm`) |
-| `read-only`, `power-user` | `approve: true` |
+| `power-user` | `approve: true` |
+| `read-only` | Refused |
 
-The log is local, so the `read-only` profile does not stop a purge that has `approve: true`.
+A `dryRun` purge is allowed under every policy.
 
 ## Related
 

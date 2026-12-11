@@ -32,7 +32,7 @@ There are two ways.
   "name": "TEST400",
   "host": "test400.example.com",
   "username": "DEVUSER",
-  "privateKeyPath": "/home/me/.ssh/id_ed25519",
+  "privateKeyPath": "~/.ssh/id_ed25519",
   "settings": { "currentLibrary": "MYLIB" }
 }
 ```
@@ -89,7 +89,7 @@ To change a password, edit the connection in the control plane and type the new 
 **SSH keys** need no keychain:
 
 - Put the public key in `~/.ssh/authorized_keys` of the user's home directory on the IBM i, with the permissions sshd requires.
-- Give the full path of the private key on your PC as **Private key path**. `~` is not expanded.
+- Give the path of the private key on your PC as **Private key path**. A leading `~` is your home folder.
 - The key must not have a passphrase; there is no way to supply one.
 
 A key connection can also have a password saved. It is used where only a password works: the Mapepire service (`mapepireMode` `daemon`), 5250 sign-on and debugging.
@@ -165,4 +165,4 @@ Every connection has a policy, chosen in the control plane as **Read-only**, **G
 
 ## Deleting a connection
 
-Delete it in the control plane, or ask the agent ([ibmi.connections.delete](tool:ibmi.connections.delete)). Its session is closed, the entry is removed from `config.json` with its profiles and filters, and its password is removed from the keychain. The pinned host key stays in `known_hosts.json`.
+Delete it in the control plane, or ask the agent ([ibmi.connections.delete](tool:ibmi.connections.delete)). Its session is closed, the entry is removed from `config.json` with its profiles and filters, and its password is removed from the keychain. The pinned host key stays in `known_hosts.json`. Deleting a name that is not a saved connection is an error.

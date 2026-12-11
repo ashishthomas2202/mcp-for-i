@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.9.0
+
+Fixes from a review of every tool against the documentation. Some defaults are stricter than before; they are listed first.
+
+### Changed behaviour
+
+- Writing an IFS file (`ibmi.ifs.write`) now asks under the guarded profile, like the other writes. `ifs.write` is in the default `requireApprovalFor` list.
+- "Allow for this session" covers routine work only. Deletes, ends, renames and moves, and CL or SQL that destroys (`DLTLIB`, `CLRPFM`, `DROP TABLE` ...), ask every time.
+- `denyCommands` also stops CL a tool builds itself (`ibmi.jobs.hold`, the journal tools, receiver retention ...). `allowCommands` still concerns only CL the agent writes.
+- `ibmi.journal.receivers.retention` deletes only receivers that have been saved. `includeUnsaved: true` deletes unsaved ones too. Each receiver's library is checked against the library rules.
+- `ibmi.jobs.list` lists active jobs only, as it always said. `includeNotActive: true` adds jobs on a job queue and ended jobs with output.
+- Member write, create, rename and delete, and source file create, refuse system libraries. `ibmi.qsys.libraries.create` refuses names reserved for system libraries.
+- The read-only profile refuses the operations that always ask, such as `ibmi.audit.purge`.
+- `ibmi.authority.object.get` no longer assumes `*FILE`: without `objectType` it returns every object of that name. Rows carry `owner`, `primaryGroup` and `authorizationList`; the `inherited` field, which never held that, is gone.
+- `ibmi.audit.list` and `ibmi.audit.export` refuse a `since` that is not a date, and `ibmi.connections.delete` reports a connection that does not exist, instead of carrying on silently.
+- `single: true` without the persistent SQL job is refused for text that holds semicolons, instead of being cut into pieces.
+- An agent may no longer change `sqlTransport` through `ibmi.connections.update`.
+
+### Fixed
+
+- `ibmi.jobs.hold` sent a parameter `HLDJOB` does not have and always failed. It now sends `SPLFILE(*YES|*NO)` (`holdSpooledFiles`); `holdOnJobQueue` is accepted and does nothing.
+- `ibmi.journal.startIfs` and `ibmi.journal.endIfs` used commands that do not exist. They use `STRJRN` and `ENDJRN`.
+- `ibmi.subsystems.list` and `ibmi.subsystems.status` read the system's own list (`QSYS2.SUBSYSTEM_INFO`): an active subsystem with no jobs is listed, with its status, library and job limit. `includeInactive` lists the ones not started.
+- `ibmi.spool.list` with a user and a simple job name found nothing.
+- `ibmi.dataarea.write` rejected `*DEC` and `*LGL` data areas when a client filled in `startPosition: 1`.
+- `ibmi.search.members` with more than 1000 member names dropped every hit.
+- `ibmi.qsys.members.list` `changedSince` was off by the time-zone offset.
+- `ibmi.libl.add` and `ibmi.libl.remove` on a connection with no saved list replaced the job's list with one library. They start from the list the job really has.
+- `ibmi.deploy.sync` and `ibmi.deploy.compare` skip `.git`, `.svn` and `.hg` on both sides, so a sync neither uploads them nor deletes them as remote extras. A link in the local folder is followed only to a file inside that folder.
+- `ibmi.deploy.uploadDirectory` answered OK when files failed. It reports them.
+- A `ibmi.deploy.sync` dry run needed approval and was refused on a read-only connection, though it changes nothing.
+- `ibmi.ifs.delete` asked the person before it checked the path, so an approved delete could then be refused.
+- `ibmi.ifs.list` returned an empty list for a path that does not exist, and a wrong path for a single file.
+- `ibmi.search.ifs` and `ibmi.find.ifs` had no limit. They take `maxResults` and `timeoutMs` and say when the result was cut.
+- `ibmi.cl.run`: an ILE command that worked returns the job's messages; a `qsh` or `pase` command that runs past its time returns a result instead of an error.
+- `ibmi.debug.status` and `ibmi.debug.ready` disagreed on an IPv6 listener.
+- A saved action with the name of a built-in one never ran.
+- A library-list profile that left a field out wiped that setting on connect.
+- A library delete and a receiver delete asked twice.
+- `ibmi.tn5250.disconnect` ended the leftover job even on a read-only connection.
+- `MCP_FOR_I_SESSION_IDLE_MS`, `MCP_FOR_I_SESSION_PING_MS` and `MCP_FOR_I_SESSION_RECONNECT_ATTEMPTS` had no effect. They apply when the matching setting is left at its default.
+- `privateKeyPath` may start with `~`.
+- The npm package carries the skills. "Update skills" no longer replaces the skills folder of a source checkout.
+
+### For agents
+
+- Every tool parameter has a description in the schema an agent reads (458 had none). They come from the documentation: `npm run docs:help`.
+- `approve` is described as it works: it counts only when the connection's `approvalMode` is `agent`.
+- Tool labels: opening an SQL job and setting its trace are no longer marked destructive.
+
+### Documentation
+
+- The older pages under `docs/` and the skills are corrected where they described tools or behaviour that does not exist.
+
 ## 0.8.1
 
 - The README and the package now link to the documentation site, https://ashishthomas2202.github.io/mcp-for-i/. No change to the tools.

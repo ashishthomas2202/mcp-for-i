@@ -38,7 +38,7 @@ Each job comes back with its `state` and, where the system knows them, `completi
 - `state` narrows it: `*ACTIVE`, `*JOBQ` or `*OUTQ` (ended, output still there).
 - To look across all users, pass `userName: "*ALL"` and a `name`. A job you are not authorized to see does not appear.
 
-[ibmi.jobs.list](tool:ibmi.jobs.list) is the broader list, useful for "what is running in this subsystem": it reads `QSYS2.ACTIVE_JOB_INFO` and adds rows from `QSYS2.JOB_INFO`, with filters for `subsystem`, `userName` and `status`.
+[ibmi.jobs.list](tool:ibmi.jobs.list) is the broader list, useful for "what is running in this subsystem": it reads `QSYS2.ACTIVE_JOB_INFO`, with filters for `subsystem`, `userName` and `status`, and returns active jobs only. With `includeNotActive: true` it adds, from `QSYS2.JOB_INFO`, jobs waiting on a job queue and ended jobs that still have output; without `userName` those are the signed-on user's own.
 
 ## Jobs waiting on a message
 
@@ -132,11 +132,15 @@ The usual next step is to read the source at the line given, then fix and try ag
 
 | You ask | What runs on the system |
 |---|---|
-| "Hold 412877/DEVUSER/NIGHTLY." | `HLDJOB JOB(412877/DEVUSER/NIGHTLY) HOLD(*NO)` |
+| "Hold 412877/DEVUSER/NIGHTLY." | `HLDJOB JOB(412877/DEVUSER/NIGHTLY) SPLFILE(*NO)` |
 | "Release it." | `RLSJOB JOB(412877/DEVUSER/NIGHTLY)` |
 | "End it now." | `ENDJOB JOB(412877/DEVUSER/NIGHTLY) OPTION(*IMMED) DELAY(30)` |
 
 The commands run in the connection's job through `QSYS2.QCMDEXC`. A job is given fully qualified, `number/user/name`. [ibmi.jobs.end](tool:ibmi.jobs.end) ends `*CNTRLD` with a 30-second delay unless told otherwise.
+
+[ibmi.jobs.hold](tool:ibmi.jobs.hold) stops an active job, and keeps a job that waits on a job queue there, until it is released. `holdSpooledFiles: true` also holds the job's spooled files (`SPLFILE(*YES)`). The older `holdOnJobQueue` argument is still accepted but does nothing.
+
+These commands are built by the tools, so they are checked against `denyCommands` (`HLDJOB`, `RLSJOB`, `ENDJOB`), not against `allowCommands`.
 
 ### What asks for approval first
 
@@ -144,7 +148,7 @@ These three change the system. Under the default `guarded` policy:
 
 | Approval mode | Hold and release | End |
 |---|---|---|
-| `prompt` (default) | You are asked. | You are asked. |
+| `prompt` (default) | You are asked, and can allow it for the session. | You are asked every time: "allow for this session" does not cover ending a job. |
 | `agent` | The agent must pass `approve: true`. | The agent must pass `approve: true`. |
 | `host` | Routine: runs without asking. | You are asked every time (`jobs.end` is in `alwaysConfirm`), except for a job this server submitted itself, which is routine (`jobs.endOwn`). |
 

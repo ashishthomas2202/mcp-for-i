@@ -179,6 +179,8 @@ export async function listAuditRecords(filter: ListAuditFilter = {}) {
   const parsed = await readAuditLog(paths.logPath);
   const sinceMs = filter.since ? Date.parse(filter.since) : Number.NaN;
   const hasSince = Number.isFinite(sinceMs);
+  // A date that cannot be read would otherwise return every record as if no filter was given.
+  if (filter.since && !hasSince) throw new Error(`Invalid since: ${filter.since}. Use a date and time such as 2025-01-31T08:00:00Z.`);
 
   const filtered = parsed.records.filter(entry => {
     if (filter.tool && entry.tool !== filter.tool) return false;
@@ -790,27 +792,4 @@ function canonicalJson(value: unknown): string {
     .filter(([, v]) => v !== undefined)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
-}
-
-function redactSensitive(input: unknown): unknown {
-  const secrets = ["password", "passphrase", "secret", "token", "apikey", "apiKey", "authorization"];
-  if (Array.isArray(input)) {
-    return input.map(redactSensitive);
-  }
-  if (typeof input === "object" && input !== null) {
-    const out: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
-      const lower = key.toLowerCase();
-      if (secrets.some(secret => lower.includes(secret.toLowerCase()))) {
-        out[key] = "***REDACTED***";
-      } else {
-        out[key] = redactSensitive(value);
-      }
-    }
-    return out;
-  }
-  if (typeof input === "string" && input.length > 1000) {
-    return `${input.substring(0, 1000)}...(truncated)`;
-  }
-  return input;
 }

@@ -425,7 +425,7 @@ function readProfile(client: any): Promise<{ daysUntilPasswordExpires?: number }
 const defaultDeps: ConnectionTestDeps = {
   lookup: lookupHost,
   probePort,
-  readKey: path => fs.readFile(path, "utf8"),
+  readKey: path => fs.readFile(Tools.expandHome(path), "utf8"),
   checkHostKey: checkStoredHostKey,
   ssh: sshAttempt,
   now: () => Date.now()

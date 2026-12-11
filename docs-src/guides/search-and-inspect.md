@@ -33,7 +33,7 @@ What to know:
 - **Literal text.** Terms are matched as plain text, not regular expressions. They are sent on standard input, never through the shell, so any characters are safe.
 - **Several terms.** `terms` takes up to 20 texts in one pass; a line matching any of them is returned.
 - **Case.** Case-insensitive unless `caseSensitive: true`.
-- **Which members.** `members` takes a name, a generic name such as `ORD*`, or a list of names. Default: all.
+- **Which members.** `members` takes a name, a generic name such as `ORD*`, or a list of names. Default: all. A list can be long: more than 1,000 names work.
 - **Context.** `before` and `after` add up to 50 lines around each match. pfgrep cannot give lines before a match; the reply has a warning when you asked for them.
 - **Limit.** At most `maxMatches` matching lines (default 100, maximum 1,000). The limit is applied on the system while the search runs. When there are more, `truncated` is true.
 

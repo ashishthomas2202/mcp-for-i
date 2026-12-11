@@ -116,7 +116,7 @@ The control plane compares the installed version with `npm view mcp-for-i versio
 | Repository | `https://github.com/ashishthomas2202/mcp-for-i-skills.git` (or `MCP_FOR_I_SKILLS_REPO`) |
 | Branch | `main` (or `MCP_FOR_I_SKILLS_BRANCH`) |
 
-Only `https://`, `ssh://` and `user@host:path` repository addresses are accepted. If the `skills` folder exists but is not a git clone, it is moved aside as a backup before the clone.
+Only `https://`, `ssh://` and `user@host:path` repository addresses are accepted. The npm package comes with a `skills` folder. If the folder exists but is not a git clone, it is moved aside as a backup before the clone. In a source checkout the folder belongs to the checkout: the update is refused, and you update it with `git pull` there.
 
 **Background service** turns start at login on or off, like `mcp-for-i control enable` and `disable`.
 

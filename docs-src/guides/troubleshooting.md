@@ -29,7 +29,7 @@ These come from **Test connection** and from connecting through the agent.
 | `dev400.example.com refused a connection on port 22.` | Nothing listens on that port. | Start SSH on the IBM i: `STRTCPSVR SERVER(*SSHD)`. Check the port in the connection. |
 | `No answer from dev400.example.com on port 22.` | The system is down, or a firewall or VPN drops the traffic. | Check the system is up and the port is open from your network. |
 | Answer says the server is not an SSH server | Another service listens on that port. | Use the IBM i's SSH port. |
-| `The private key ... could not be read on this computer.` | Wrong path, a `~` in the path, or no permission. | Give the full path; `~` is not expanded. |
+| `The private key ... could not be read on this computer.` | Wrong path, or no permission. | Give the full path, or one that starts with `~/` for your home folder. `~user` is not understood. |
 | Sign-on rejected, using a key | The public key is not authorized for the user. | Add it to `~/.ssh/authorized_keys` in the user's home on the IBM i, with permissions sshd accepts. Keys with a passphrase are not supported. |
 | Sign-on rejected, using a password | Wrong password, disabled profile or expired password (the IBM i gives the same answer for all three). | Check with a 5250 sign-on. Save the right password in the control plane. |
 | Password was rejected before and is not sent again | **Test connection** saw this password fail in the last 15 minutes. | It holds back so repeated tests cannot reach `QMAXSIGN` and disable the profile. Fix the password and test again. |

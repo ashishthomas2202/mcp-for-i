@@ -3,6 +3,7 @@ import type { ToolModule } from "./index.js";
 import { EventEmitter } from "events";
 import { clampNumber, enforceWritable, enforceWritableForPerson, getConnectionName, json } from "../tools.js";
 import { getPassword } from "../../security/credentialStore.js";
+import { checkClDenied } from "../policy.js";
 import { REDACTED } from "../../security/redact.js";
 import { Screen, Tn5250Client, Tn5250Field, TerminalType, aidForKey, checkTlsCertificate, hostKeyFor } from "../../ibmi/tn5250/index.js";
 import { SUPPORTED_CCSIDS } from "../../ibmi/tn5250/ebcdic.js";
@@ -117,7 +118,7 @@ const tools: ToolModule["tools"] = [
           description: `Single-byte EBCDIC code page for screen text (default: the tn5250Ccsid setting, else 37). Supported: ${SUPPORTED_CCSIDS.join(", ")}.`
         },
         timeoutMs: TIMEOUT_MS,
-        approve: { type: "boolean", description: "Set true to approve guarded-policy operations (signOn)." }
+        approve: { type: "boolean", description: "Only used when the connection's approvalMode is \"agent\". By default the person is asked to confirm and this flag is ignored." }
       },
       additionalProperties: false
     },
@@ -163,11 +164,11 @@ const tools: ToolModule["tools"] = [
       properties: {
         connectionName: CONNECTION_NAME, session: SESSION_NAME,
         text: { type: "string", description: "Text typed at the cursor before the keys." },
-        keys: { type: "string", description: "Keys to press, for example \"Enter\", \"F3\" or \"Tab Tab Enter\"." },
+        keys: { type: "string", description: "Keys to press, separated by spaces, for example \"Enter\", \"F3\" or \"Tab Tab Enter\". Sent to the system: Enter, F1-F24, PageUp, PageDown, Help, Print, Clear, Attn (also Esc), SysReq. Handled on the screen: Tab, BackTab, Home, End, Reset, EraseEOF, EraseInput, FieldExit, FieldPlus, FieldMinus, Dup, Insert, Delete, Up, Down, Left, Right, NewLine." },
         cursorRow: { type: "number", description: "Move the cursor here (1-based) before typing." },
         cursorCol: { type: "number", description: "Move the cursor here (1-based) before typing." },
         timeoutMs: TIMEOUT_MS,
-        approve: { type: "boolean", description: "Set true to approve guarded-policy operations." }
+        approve: { type: "boolean", description: "Only used when the connection's approvalMode is \"agent\". By default the person is asked to confirm and this flag is ignored." }
       },
       additionalProperties: false
     },
@@ -188,7 +189,7 @@ const tools: ToolModule["tools"] = [
         doubleClick: { type: "boolean", default: false, description: "Move the cursor and press Enter." },
         hotspots: { type: "boolean", default: true, description: "Press the key named by a function-key legend under the click." },
         timeoutMs: TIMEOUT_MS,
-        approve: { type: "boolean", description: "Set true to approve guarded-policy operations." }
+        approve: { type: "boolean", description: "Only used when the connection's approvalMode is \"agent\". By default the person is asked to confirm and this flag is ignored." }
       },
       required: ["row", "col"],
       additionalProperties: false
@@ -727,6 +728,10 @@ async function endDisconnectedJob(ctx: McpContext, connectionName: string, devic
   try {
     const conn: any = await ctx.ensureActive(connectionName);
     if (!/^[A-Z#@$][A-Z0-9#@$_]{0,9}$/.test(device)) return undefined;
+    // Tidying up is still a change: a read-only connection or profile, or ENDJOB in denyCommands, leaves the job
+    // to the system, which ends disconnected jobs on its own (QDSCJOBITV).
+    const policy = ctx.getPolicy(connectionName);
+    if (conn.getConfig?.()?.readOnlyMode || policy.profile === "read-only" || checkClDenied(policy, "ENDJOB")) return undefined;
     for (let attempt = 0; attempt < 5; attempt++) {
       // Only a disconnected job of the signed-on user on that device.
       const rows: any[] = await conn.runSQL(

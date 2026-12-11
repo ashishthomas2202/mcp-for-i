@@ -161,6 +161,11 @@ export class RuntimeService {
       }
 
       const skillsGit = path.join(skillsDir, ".git");
+      // In a source checkout the skills folder belongs to the checkout: replacing it would show up as
+      // every skill deleted. It is updated with the checkout itself.
+      if (!(await pathExists(skillsGit)) && await pathExists(path.join(this.rootDir, ".git"))) {
+        throw new Error("The skills folder is part of this source checkout. Update it with git pull in the checkout instead.");
+      }
       if (await pathExists(skillsGit)) {
         const currentRemote = await this.getGitRemoteUrl(skillsDir, push);
         if (currentRemote && currentRemote !== repoUrl) {

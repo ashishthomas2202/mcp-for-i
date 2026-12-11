@@ -15,7 +15,10 @@
   "files": [
     "dist",
     "README.md",
-    "docs"
+    "docs",
+    "skills",
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "bin": {
     "mcp-for-i": "dist/index.js",
@@ -24,6 +27,7 @@
   "scripts": {
     "prepack": "npm run build",
     "build": "tsc -p tsconfig.json",
+    "docs:help": "node scripts/gen-tool-help.mjs",
     "start": "node dist/index.js",
     "start:controlplane": "node dist/controlplane/index.js",
     "dev": "ts-node src/index.ts",

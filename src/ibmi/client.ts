@@ -121,7 +121,7 @@ export class IBMiClient {
         port: connection.port,
         username: connection.username,
         password: connection.password,
-        privateKey: connection.privateKeyPath ? await fs.readFile(connection.privateKeyPath, "utf8") : undefined,
+        privateKey: connection.privateKeyPath ? await fs.readFile(Tools.expandHome(connection.privateKeyPath), "utf8") : undefined,
         keepaliveInterval: connection.keepaliveInterval,
         readyTimeout: connection.readyTimeout,
         hostVerifier,
@@ -293,6 +293,11 @@ export class IBMiClient {
     }
     const rows = await this.sqlJob.runSql(statements, options);
     if (rows) return rows;
+    // Without the persistent job the text is cut at semicolons, so a statement that holds some
+    // (a routine or trigger body) cannot be run as one: say so instead of running the pieces.
+    if (options.single && statements.trim().replace(/;+\s*$/, "").includes(";")) {
+      throw new Error("single: true needs the persistent SQL job (Mapepire), which this connection is not using. Without it a statement that contains semicolons cannot be run as one statement.");
+    }
     return this.runSqlQzdfmdb2(statements, options);
   }
 

@@ -42,7 +42,7 @@ Filters: `userName` (who owns the spooled files), `outputQueue` and `outputQueue
 
 > **Tip** Give `userName` or a qualified `jobName` whenever you can. Then the list is read from `QSYS2.SPOOLED_FILE_INFO`, which filters inside the service. Without either, it is read from `QSYS2.OUTPUT_QUEUE_ENTRIES`, which looks at every spooled file on the system first and can take minutes on a busy system.
 
-When you give `userName`, give the job qualified as well: a simple job name together with `userName` may find nothing.
+`userName` together with a simple job name works too: the user's spooled files are read and narrowed to jobs of that name.
 
 ## Reading a spooled file
 
@@ -108,7 +108,7 @@ Under the default `guarded` policy:
 
 | Approval mode | Hold and release | Move and delete |
 |---|---|---|
-| `prompt` (default) | You are asked. | You are asked. |
+| `prompt` (default) | You are asked, and can allow it for the session. | You are asked every time: "allow for this session" does not cover a move or a delete. |
 | `agent` | The agent must pass `approve: true`. | The agent must pass `approve: true`. |
 | `host` | Routine: runs without asking. | You are asked every time (`spool.move` and `spool.delete` are in `alwaysConfirm`). |
 
