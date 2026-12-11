@@ -2026,10 +2026,10 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       const name = getConnectionName(ctx, args);
       const conn = await ctx.store.getConnection(name);
       if (!conn) throw new Error(`Connection ${name} not found`);
-      const list = conn.settings?.libraryList || [];
+      const active = await ctx.ensureActive(name);
+      const list = await libraryListToChange(active, conn.settings?.libraryList);
       const lib = String(args.library).toUpperCase();
       if (!list.includes(lib)) list.push(lib);
-      const active = await ctx.ensureActive(name);
       await enforceWritable(ctx, active, "qsys.write", args);
       await updateConnectionSettings(ctx, name, { libraryList: list });
       const applied = args.applyToJob ? await applyLibraryList(active, list, conn.settings?.currentLibrary) : undefined;
@@ -2039,8 +2039,8 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       const name = getConnectionName(ctx, args);
       const conn = await ctx.store.getConnection(name);
       if (!conn) throw new Error(`Connection ${name} not found`);
-      const list = (conn.settings?.libraryList || []).filter(l => l !== String(args.library).toUpperCase());
       const active = await ctx.ensureActive(name);
+      const list = (await libraryListToChange(active, conn.settings?.libraryList)).filter(l => l !== String(args.library).toUpperCase());
       await enforceWritable(ctx, active, "qsys.write", args);
       await updateConnectionSettings(ctx, name, { libraryList: list });
       const applied = args.applyToJob ? await applyLibraryList(active, list, conn.settings?.currentLibrary) : undefined;
@@ -2211,7 +2211,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
     case "ibmi.debug.status": {
       const conn = await ctx.ensureActive(args?.connectionName);
       const port = clampNumber(conn.getConfig().debugPort, 8005, 1, 65535);
-      const rows = await conn.runSQL(`select job_name, local_port from qsys2.netstat_job_info where local_port = ${port} and remote_address = '0.0.0.0' fetch first 1 row only`);
+      const rows = await conn.runSQL(`select job_name, local_port from qsys2.netstat_job_info where local_port = ${port} and remote_address in ('0.0.0.0', '::') fetch first 1 row only`);
       if (rows.length === 0) return json({ running: false, port });
       return json({ running: true, port, job: rows[0].JOB_NAME });
     }
@@ -2564,6 +2564,11 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       const began = Date.now();
       const cmdResult = await runClCommand(conn, command, environment, cwd, timeoutMs);
       const timedOut = clTimedOut(cmdResult);
+      // A command that worked says what it did in the job log ("Object X created"). In the connection's own job
+      // those messages can be read back; in a job of its own they are gone with it.
+      const messages = environment === "ile" && cmdResult?.code === 0 && connectionJobName(conn)
+        ? await clCompletionMessages(conn, Math.ceil((Date.now() - began) / 1000) + 1)
+        : undefined;
 
       log("info", "audit.cl.run", { connectionName: args?.connectionName || ctx.activeName, environment });
       const connectionName = getConnectionName(ctx, args);
@@ -2590,6 +2595,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
         timeoutMs,
         environment,
         ...cmdResult,
+        ...(messages?.length ? { messages } : {}),
         ...(submittedJob ? { submittedJob } : {}),
         // A program run here can leave a job waiting on a message; that job cannot say so itself.
         ...notice
@@ -3221,6 +3227,26 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
   throw new Error(`Unknown tool: ${name}`);
 }
 
+/**
+   * The library list an add or remove starts from: the one saved for the
+   * connection, or, when none is saved, the user part of the list the job
+   * really has. Starting from nothing would make a one-library list that
+   * replaces everything the job had.
+   */
+async function libraryListToChange(active: any, stored: string[] | undefined): Promise<string[]> {
+  if (Array.isArray(stored) && stored.length > 0) return [...stored];
+  const configured = active.getConfig?.()?.libraryList;
+  if (Array.isArray(configured) && configured.length > 0) return configured.map((l: unknown) => String(l).toUpperCase());
+  try {
+    const rows: any[] = await active.runSQL(
+      "select system_schema_name from qsys2.library_list_info where type = 'USER' order by ordinal_position"
+    );
+    return (rows || []).map(row => String(row.SYSTEM_SCHEMA_NAME || "").trim().toUpperCase()).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 async function listActions(ctx: McpContext) {
   const builtins = Object.values(LocalLanguageActions).flat();
   const custom = await ctx.store.listActions();
@@ -3230,8 +3256,10 @@ async function listActions(ctx: McpContext) {
 export async function resolveAction(ctx: McpContext, args: any): Promise<Action | undefined> {
   if (args.action) return args.action as Action;
   if (!args.actionName) return undefined;
-  const actions = await listActions(ctx);
-  return actions.find(a => a.name === args.actionName);
+  // A saved action wins over a built-in one of the same name.
+  const custom = await ctx.store.listActions();
+  return custom.find(a => a.name === args.actionName)
+    ?? Object.values(LocalLanguageActions).flat().find(a => a.name === args.actionName);
 }
 
 type ClCommandResult = {
@@ -3259,12 +3287,18 @@ export async function runClCommand(conn: any, command: string, environment: stri
     const denied = checkClDenied(callPolicy, command);
     if (denied) throw new Error(`Blocked by policy: ${denied}`);
   }
+  // A shell command that runs past the time limit is reported like an ILE one: a result, not a thrown error.
+  const shellTimeout = (err: any): ClCommandResult => {
+    const message = err?.message || String(err);
+    if (!/timed out/i.test(message)) throw err;
+    return { code: 1, signal: null, stdout: "", stderr: `${message}. It was not stopped and may still be running on the system.`, command };
+  };
   if (environment === "pase") {
-    return await withTimeout(
+    return await (withTimeout(
       conn.sendCommand({ command, directory: cwd }),
       timeoutMs,
       `CL command timed out after ${timeoutMs}ms`
-    ) as ClCommandResult;
+    ) as Promise<ClCommandResult>).catch(shellTimeout);
   }
   if (environment === "qsh") {
     // qsh runs in its own job, started from a job description (often
@@ -3272,11 +3306,11 @@ export async function runClCommand(conn: any, command: string, environment: stri
     // list. Set it in the same qsh invocation so the command (a compile and
     // its /COPY lookups) resolves *LIBL the way the connection says.
     const liblist = qshLiblistCommands(conn);
-    return await withTimeout(
+    return await (withTimeout(
       conn.sendQsh({ command: liblist.length ? `${liblist.join(" && ")} && ${command}` : command, directory: cwd }),
       timeoutMs,
       `CL command timed out after ${timeoutMs}ms`
-    ) as ClCommandResult;
+    ) as Promise<ClCommandResult>).catch(shellTimeout);
   }
 
   try {
@@ -3284,6 +3318,28 @@ export async function runClCommand(conn: any, command: string, environment: stri
     return { code: 0, signal: null, stdout: "", stderr: "", command };
   } catch (err: any) {
     return { code: 1, signal: null, stdout: "", stderr: err?.message || String(err), command };
+  }
+}
+
+/** The messages the connection's job logged in the last few seconds, oldest first. Empty when they cannot be read. */
+async function clCompletionMessages(conn: any, withinSeconds: number) {
+  try {
+    const rows: any[] = await runSqlWithTimeout(
+      conn,
+      `select message_id, message_type, message_text from table(qsys2.joblog_info('*')) x ` +
+      `where message_timestamp >= current timestamp - ${Math.max(1, Math.floor(withinSeconds))} seconds ` +
+      `and message_type in ('COMPLETION', 'INFORMATIONAL', 'DIAGNOSTIC') and coalesce(message_id, '') <> 'MCH3401' ` +
+      `order by ordinal_position desc fetch first 10 rows only`,
+      5000,
+      "Reading the command's messages timed out"
+    );
+    return (rows || []).reverse().map(row => ({
+      id: toNullableString(row.MESSAGE_ID),
+      type: toNullableString(row.MESSAGE_TYPE),
+      text: toNullableString(row.MESSAGE_TEXT)
+    }));
+  } catch {
+    return [];
   }
 }
 

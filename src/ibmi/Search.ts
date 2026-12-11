@@ -16,6 +16,11 @@ export namespace Search {
     };
   }
 
+  function memberNameOfHit(hit: SearchHit) {
+    const last = hit.path.split("/").pop() || "";
+    return last.replace(/\.MBR$/i, "").toUpperCase();
+  }
+
   export async function searchMembers(connection: IBMiClient, library: string, sourceFile: string, searchTerm: string, members: string | Array<string | IBMiMember>, readOnly?: boolean): Promise<SearchResults> {
     return searchMembersTerms(connection, library, sourceFile, [searchTerm], members, readOnly);
   }
@@ -125,10 +130,9 @@ export namespace Search {
     let hits = parsed.hits;
 
     if (detailedMembers) {
-      hits = hits.filter(hit => {
-        const hitMember = parseHitPath(hit);
-        return detailedMembers!.some(member => member.name === hitMember.name && member.library === hitMember.library && member.file === hitMember.file);
-      });
+      // The search ran inside the source file, so a hit's path is MEMBER.MBR (with or without folders before it).
+      const wanted = new Set(detailedMembers.map(member => String(member.name || "").toUpperCase()));
+      hits = hits.filter(hit => wanted.has(memberNameOfHit(hit)));
     }
 
     const warnings: string[] = [];

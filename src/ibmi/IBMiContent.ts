@@ -334,8 +334,9 @@ export class IBMiContent {
     if (options.changedSince) {
       const changedSince = new Date(options.changedSince);
       if (Number.isNaN(changedSince.getTime())) throw new Error(`Invalid changedSince timestamp: ${options.changedSince}`);
+      // The instant is turned into the system's own clock time, which is what the member's change time is kept in.
       const sqlTimestamp = changedSince.toISOString().slice(0, 23).replace("T", " ");
-      conditions.push(`P.LAST_SOURCE_UPDATE_TIMESTAMP >= timestamp(${Tools.sqlString(sqlTimestamp)})`);
+      conditions.push(`P.LAST_SOURCE_UPDATE_TIMESTAMP >= (timestamp(${Tools.sqlString(sqlTimestamp)}) + current timezone)`);
     }
     if (options.cursor) {
       const cursor = this.decodeMemberCursor(options.cursor);
