@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
+
+- `ibmi.sql.explain` shows how Db2 for i would run one read-only statement (Visual Explain): the plan as a tree and the indexes the database advises. With `run: true` the statement is run so the plan carries actual figures. Needs the persistent SQL job (Mapepire).
+
+- `ibmi.sql.cancel` stops the SQL this server is running on a connection right now, including calls waiting for their turn in the SQL job.
 
 - `ibmi.sql.execute` takes `single: true` for one statement that holds semicolons of its own: a procedure, function or trigger with a `BEGIN ... END` body, or a compound statement. The text is sent to the database whole. Without it the text is cut at every semicolon, as before, so such a statement failed with a syntax error at its first inner semicolon.
 
@@ -9,6 +13,10 @@
 - `ibmi.sql.trace` sets what the SQL server writes down of a job's requests (`OFF`, `ON`, `ERRORS`, `DATASTREAM`) and returns the trace gathered so far. A Mapepire server that runs as a shared service does not give its trace out; the tool says so.
 
 - A statement that ran out of time is reported as timed out, not as cancelled.
+
+- Documentation site: guides for every area and a reference of every tool and parameter, built from the tools the server registers and published at https://ashishthomas2202.github.io/mcp-for-i/. `npm run docs:build` builds it; `npm run docs:check` fails when a tool or a parameter has no description.
+
+- MIT licence.
 
 ## 0.7.0
 
