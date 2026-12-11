@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1
+
+- The README and the package now link to the documentation site, https://ashishthomas2202.github.io/mcp-for-i/. No change to the tools.
+
 ## 0.8.0
 
 - `ibmi.sql.explain` shows how Db2 for i would run one read-only statement (Visual Explain): the plan as a tree and the indexes the database advises. With `run: true` the statement is run so the plan carries actual figures. Needs the persistent SQL job (Mapepire).
