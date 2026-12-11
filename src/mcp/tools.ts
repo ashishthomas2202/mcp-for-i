@@ -23,6 +23,8 @@ import {
   assertSafeIfsDeletePath,
   checkClCommand,
   checkClCommands,
+  checkClDenied,
+  checkLibrary,
   checkResourcePolicy,
   checkShellCommand,
   checkSqlEmbeddedCl,
@@ -1001,12 +1003,13 @@ export function getTools() {
     },
     {
       name: "ibmi.jobs.hold",
-      description: "Hold a job.",
+      description: "Hold a job (HLDJOB): an active job stops running, a job on a job queue stays there, until it is released with ibmi.jobs.release.",
       inputSchema: {
         type: "object",
         properties: {
-          jobName: { type: "string" },
-          holdOnJobQueue: { type: "boolean", default: false },
+          jobName: { type: "string", description: "Qualified job name, number/user/name (123456/DEVUSER/NIGHTLY)." },
+          holdSpooledFiles: { type: "boolean", default: false, description: "Also hold the job's spooled files (SPLFILE(*YES))." },
+          holdOnJobQueue: { type: "boolean", default: false, description: "No effect. Kept so older calls still work: a job waiting on a job queue is held there in any case." },
           connectionName: { type: "string" }
         },
         required: ["jobName"]
@@ -1428,15 +1431,16 @@ export function getTools() {
     },
     {
       name: "ibmi.journal.receivers.retention",
-      description: "Apply retention policy to detached journal receivers.",
+      description: "List, and with dryRun=false delete, a journal's detached receivers older than retentionDays. Only receivers that have been saved are deleted unless includeUnsaved=true.",
       inputSchema: {
         type: "object",
         properties: {
-          journalLibrary: { type: "string" },
-          journal: { type: "string" },
-          retentionDays: { type: "number" },
-          maxDeletes: { type: "number" },
-          dryRun: { type: "boolean", default: true },
+          journalLibrary: { type: "string", description: "Library of the journal." },
+          journal: { type: "string", description: "Journal name." },
+          retentionDays: { type: "number", description: "Receivers detached longer ago than this many days are candidates (1 to 36500)." },
+          maxDeletes: { type: "number", description: "Most receivers to delete in one call. Default 50, at most 500." },
+          dryRun: { type: "boolean", default: true, description: "true (the default) only lists the candidates; false deletes them." },
+          includeUnsaved: { type: "boolean", default: false, description: "Also delete receivers that were never saved. Their journal entries are lost for good." },
           connectionName: { type: "string" }
         },
         required: ["journalLibrary", "journal", "retentionDays"]
@@ -1481,6 +1485,8 @@ export type ToolCallState = {
   personConfirmed?: boolean;
   /** Jobs the server ended by itself during this call (a test job, a stuck connection job), for the audit record. */
   serverEndedJobs?: Array<{ jobName: string; why: string; messageId?: string }>;
+  /** The policy of the connection this call works on, so CL a tool builds itself is checked against denyCommands. */
+  policy?: ConnectionPolicy;
 };
 
 /** Record that the server ended a job by itself in the tool call being handled, so the audit record shows it. */
@@ -1501,6 +1507,14 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
   }
   const connections = new ConnectionService(ctx.store);
   await enforceResourcePolicy(ctx, name, args);
+  const callState = toolCallStore.getStore();
+  if (callState && !callState.policy) {
+    try {
+      callState.policy = typeof (ctx as Partial<McpContext>).getPolicy === "function" ? ctx.getPolicy(args?.connectionName) : undefined;
+    } catch {
+      callState.policy = undefined;
+    }
+  }
   const toolModule = findToolModule(name);
   if (toolModule) return toolModule.handle(ctx, name, args);
   switch (name) {
@@ -2608,8 +2622,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       const conn = await ctx.ensureActive(args?.connectionName);
       await enforceWritable(ctx, conn, "qsys.write", args);
       const jobName = requireJobName(args.jobName);
-      const hold = Boolean(args?.holdOnJobQueue) ? "*JOBQ" : "*NO";
-      const command = `HLDJOB JOB(${jobName}) HOLD(${hold})`;
+      const command = `HLDJOB JOB(${jobName}) SPLFILE(${Boolean(args?.holdSpooledFiles) ? "*YES" : "*NO"})`;
       const cmdResult = await runClCommand(conn, command, "ile", undefined, 45000);
       return commandOutcome({ ok: cmdResult.code === 0, command, ...cmdResult });
     }
@@ -2996,7 +3009,10 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       const journalLibrary = requireIbmObjectName(args.journalLibrary, "journalLibrary");
       const journal = requireIbmObjectName(args.journal, "journal");
       const objectPath = requireIfsPath(args.path, "path");
-      const command = `STRJRNOBJ OBJ((${quoteClString(objectPath)} ${objectType})) JRN(${journalLibrary}/${journal})`;
+      // Stream files and directories are journaled with STRJRN (STRJRNOBJ is for data areas and data queues).
+      // A directory's own entry is journaled, and objects created in it later inherit journaling.
+      const journalPath = `/QSYS.LIB/${journalLibrary}.LIB/${journal}.JRN`;
+      const command = `STRJRN OBJ((${quoteClString(objectPath)})) JRN(${quoteClString(journalPath)})${objectType === "*DIR" ? " INHERIT(*YES)" : ""}`;
       const cmdResult = await runClCommand(conn, command, "ile", undefined, 45000);
       return commandOutcome({
         ok: cmdResult.code === 0,
@@ -3007,9 +3023,9 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
     case "ibmi.journal.endIfs": {
       const conn = await ctx.ensureActive(args?.connectionName);
       await enforceWritable(ctx, conn, "journal.end", args);
-      const objectType = requireIfsJournalObjectType(args?.objectType);
       const objectPath = requireIfsPath(args.path, "path");
-      const command = `ENDJRNOBJ OBJ((${quoteClString(objectPath)} ${objectType}))`;
+      requireIfsJournalObjectType(args?.objectType);
+      const command = `ENDJRN OBJ((${quoteClString(objectPath)}))`;
       const cmdResult = await runClCommand(conn, command, "ile", undefined, 45000);
       return commandOutcome({
         ok: cmdResult.code === 0,
@@ -3026,7 +3042,10 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       // The schema documents dryRun as defaulting to true; only an explicit
       // dryRun=false may delete receivers.
       const dryRun = args?.dryRun === undefined || args?.dryRun === null ? true : Boolean(args.dryRun);
+      const includeUnsaved = Boolean(args?.includeUnsaved);
       if (!dryRun) {
+        // The delete is asked for once, here. Read-only connections and the read-only profile still refuse it.
+        await enforceWritableForPerson(ctx, conn, "qsys.write", args);
         await requireDangerousApproval(
           ctx,
           "journal.receivers.delete",
@@ -3040,22 +3059,34 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
         journal,
         retentionDays
       });
-      const candidates = plan.candidates.slice(0, maxDeletes);
+      // A receiver that was never saved is the only copy of its entries: left alone unless asked for by name.
+      const unsaved = plan.candidates.filter((candidate: RetentionCandidate) => !candidate.saveTimestamp);
+      const eligible: RetentionCandidate[] = includeUnsaved ? plan.candidates : plan.candidates.filter((candidate: RetentionCandidate) => candidate.saveTimestamp);
+      const candidates = eligible.slice(0, maxDeletes);
       if (dryRun || candidates.length === 0) {
         return json({
           ok: true,
           dryRun,
           retentionDays,
           maxDeletes,
-          totalCandidates: plan.candidates.length,
+          includeUnsaved,
+          totalCandidates: eligible.length,
+          skippedUnsaved: includeUnsaved ? [] : unsaved,
           candidates
         });
       }
 
-      await enforceWritable(ctx, conn, "qsys.write", args);
+      const retentionPolicy = ctx.getPolicy(args?.connectionName);
       const deleted: Array<{ receiverLibrary: string; receiver: string; ok: boolean; error?: string }> = [];
       for (const candidate of candidates) {
-        const command = `DLTJRNRCV JRNRCV(${candidate.receiverLibrary}/${candidate.receiver}) DLTOPT(*IGNINQMSG)`;
+        // The receivers can live in another library than the journal: that library answers to the library lists too.
+        const libraryReason = checkLibrary(retentionPolicy, candidate.receiverLibrary);
+        if (libraryReason) {
+          deleted.push({ receiverLibrary: candidate.receiverLibrary, receiver: candidate.receiver, ok: false, error: `Blocked by policy: ${libraryReason}` });
+          continue;
+        }
+        // The system asks before it deletes an unsaved receiver; only a call that asked for those answers it.
+        const command = `DLTJRNRCV JRNRCV(${candidate.receiverLibrary}/${candidate.receiver})${candidate.saveTimestamp ? "" : " DLTOPT(*IGNINQMSG)"}`;
         const result = await runClCommand(conn, command, "ile", undefined, 45000);
         deleted.push({
           receiverLibrary: candidate.receiverLibrary,
@@ -3070,7 +3101,9 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
         dryRun: false,
         retentionDays,
         maxDeletes,
-        totalCandidates: plan.candidates.length,
+        includeUnsaved,
+        totalCandidates: eligible.length,
+        skippedUnsaved: includeUnsaved ? [] : unsaved,
         deleted
       });
     }
@@ -3160,6 +3193,12 @@ function qshLiblistCommands(conn: any): string[] {
 }
 
 export async function runClCommand(conn: any, command: string, environment: string, cwd: string | undefined, timeoutMs: number): Promise<ClCommandResult> {
+  // CL a tool builds itself (HLDJOB, ENDJRNPF, DLTJRNRCV ...) is stopped by denyCommands like CL an agent writes.
+  const callPolicy = toolCallStore.getStore()?.policy;
+  if (callPolicy && environment === "ile") {
+    const denied = checkClDenied(callPolicy, command);
+    if (denied) throw new Error(`Blocked by policy: ${denied}`);
+  }
   if (environment === "pase") {
     return await withTimeout(
       conn.sendCommand({ command, directory: cwd }),
@@ -5032,7 +5071,10 @@ async function enforcePolicyOperation(ctx: McpContext, operation: string, args: 
   if (isShellOperation(args)) {
     await requireConfirmation(ctx, policy, "shell.run", args, false, promptFacts(policy, "shell.run", args, conn));
   } else if (requiresApproval(policy, base) || (base !== operation && requiresApproval(policy, operation))) {
-    await requireConfirmation(ctx, policy, base, args, base !== "ifs.delete", promptFacts(policy, operation, args, conn));
+    // "Allow for this session" covers routine work only. A delete, an end, a rename or a move, and CL or SQL that
+    // host mode would call critical (DLTLIB, DROP TABLE ...), ask every time, whatever was allowed before.
+    const facts = promptFacts(policy, operation, args, conn);
+    await requireConfirmation(ctx, policy, base, args, base !== "ifs.delete" && !facts.critical, facts);
   }
 }
 
@@ -5168,6 +5210,8 @@ type PromptFacts = {
  */
 export async function requireDangerousApproval(ctx: McpContext, operation: string, args: any, approveMessage: string) {
   const policy = ctx.getPolicy(args?.connectionName);
+  // Read-only means no change at all, however it is approved.
+  if (policy.profile === "read-only") throw new Error(`Blocked by policy (${policy.profile}): ${operation}`);
   if (policy.profile === "guarded") {
     if (policy.approvalMode === "host") {
       await hostApprove(ctx, policy, operation, args);
@@ -5257,6 +5301,8 @@ function requireJournalEntryType(value: unknown) {
   return entryType;
 }
 
+type RetentionCandidate = { receiverLibrary: string; receiver: string; attachTimestamp: string | null; detachTimestamp: string | null; saveTimestamp: string | null };
+
 type JournalRetentionPlanOptions = {
   journalLibrary: string;
   journal: string;
@@ -5272,6 +5318,7 @@ async function planJournalReceiverRetention(conn: any, options: JournalRetention
       receiver: string | null;
       attachTimestamp: string | null;
       detachTimestamp: string | null;
+      saveTimestamp: string | null;
     }) => {
       if (!row.receiverLibrary || !row.receiver) return false;
       if (!row.detachTimestamp) return false;
@@ -5283,11 +5330,13 @@ async function planJournalReceiverRetention(conn: any, options: JournalRetention
       receiver: string | null;
       attachTimestamp: string | null;
       detachTimestamp: string | null;
+      saveTimestamp: string | null;
     }) => ({
       receiverLibrary: row.receiverLibrary!,
       receiver: row.receiver!,
       attachTimestamp: row.attachTimestamp,
-      detachTimestamp: row.detachTimestamp
+      detachTimestamp: row.detachTimestamp,
+      saveTimestamp: row.saveTimestamp
     }));
   return {
     journalLibrary: options.journalLibrary,
@@ -5318,7 +5367,8 @@ function normalizeJournalReceiverInfoRow(row: Record<string, unknown>) {
     receiverLibrary: toNullableString(pickFirst(row, ["JOURNAL_RECEIVER_LIBRARY", "RECEIVER_LIBRARY", "JRNRCV_LIBRARY"])),
     receiver: toNullableString(pickFirst(row, ["JOURNAL_RECEIVER", "JOURNAL_RECEIVER_NAME", "RECEIVER_NAME", "JRNRCV_NAME"])),
     attachTimestamp: toNullableString(pickFirst(row, ["ATTACH_TIMESTAMP", "ATTACHED_TIMESTAMP"])),
-    detachTimestamp: toNullableString(pickFirst(row, ["DETACH_TIMESTAMP", "DETACHED_TIMESTAMP"]))
+    detachTimestamp: toNullableString(pickFirst(row, ["DETACH_TIMESTAMP", "DETACHED_TIMESTAMP"])),
+    saveTimestamp: toNullableString(pickFirst(row, ["SAVE_TIMESTAMP", "SAVED_TIMESTAMP"]))
   };
 }
 

@@ -516,11 +516,12 @@ function resolveProfile(name?: string, profiles?: ConnectionProfile[]) {
 
 function profileToSettings(profile?: ConnectionProfile): Partial<ConnectionConfig> {
   if (!profile) return {};
-  return {
-    currentLibrary: profile.currentLibrary,
-    libraryList: profile.libraryList,
-    customVariables: profile.customVariables
-  };
+  // Only what the profile names: a field it leaves out keeps the connection's own setting.
+  const settings: Partial<ConnectionConfig> = {};
+  if (profile.currentLibrary !== undefined) settings.currentLibrary = profile.currentLibrary;
+  if (profile.libraryList !== undefined) settings.libraryList = profile.libraryList;
+  if (profile.customVariables !== undefined) settings.customVariables = profile.customVariables;
+  return settings;
 }
 
 function toPositiveInt(input: string | undefined, fallback: number) {
@@ -532,7 +533,7 @@ function toPositiveInt(input: string | undefined, fallback: number) {
 function defaultPolicy(): ConnectionPolicy {
   return {
     profile: "guarded",
-    requireApprovalFor: ["sql.write", "cl.run", "deploy.sync", "ifs.delete", "qsys.write"]
+    requireApprovalFor: ["sql.write", "cl.run", "deploy.sync", "ifs.delete", "ifs.write", "qsys.write"]
   };
 }
 

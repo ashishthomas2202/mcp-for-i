@@ -1,7 +1,7 @@
 import type { McpContext } from "../context.js";
 import type { ToolModule } from "./index.js";
 import { checkClCommand, checkResourcePolicy } from "../policy.js";
-import { clampNumber, commandOutcome, enforceWritable, quoteClString, requireDangerousApproval, runClCommand, toolError } from "../tools.js";
+import { clampNumber, commandOutcome, enforceWritable, enforceWritableForPerson, quoteClString, requireDangerousApproval, runClCommand, toolError } from "../tools.js";
 
 /**
  * Object and library operations (copy, move, rename, delete, describe).
@@ -188,8 +188,12 @@ const tools: ToolModule["tools"] = [
     name: "ibmi.objects.delete",
     description:
       "Delete an object with the delete command for its type (DLTPGM, DLTF, ...). To delete a whole library, " +
-      "set objectType=*LIB, put the library in `library`, and pass approve=true and confirmName equal to the library name. " +
-      "System libraries (Q*, #*, SYS*) are refused.",
+      "set objectType=*LIB, put the library in `library`, and pass confirmName equal to the library name; under the " +
+      "guarded policy the person is asked every time, and approve=true is only needed where the agent approves " +
+      "(power-user, or approvalMode \"agent\"). IBM's libraries are refused: for a library delete every name " +
+      "starting with Q or #, and the SQL catalogue libraries (SYSIBM, SYSIBMADM, SYSPROC, SYSTOOLS, SYSCAT, SYSFUN, " +
+      "SYSSTAT); for an object delete the same catalogue libraries, QSYS* and #*, and the system's own Q libraries " +
+      "(QUSRSYS, QSPL, QRPLOBJ ...). Objects in QGPL can be deleted.",
     inputSchema: {
       type: "object",
       properties: {
@@ -262,7 +266,14 @@ export function objectOperation(name: string, args: any) {
 async function handle(ctx: McpContext, name: string, args: any) {
   args = args || {};
   const conn = await ctx.ensureActive(args.connectionName);
-  await enforceWritable(ctx, conn, objectOperation(name, args), args);
+  const operation = objectOperation(name, args);
+  const policy = ctx.getPolicy(args.connectionName);
+  if (operation === "qsys.deleteLibrary" && policy.profile === "guarded" && policy.approvalMode !== "host" && policy.approvalMode !== "agent") {
+    // The person is asked once for a library delete, further down, on its own; the checks that never ask run here.
+    await enforceWritableForPerson(ctx, conn, operation, args);
+  } else {
+    await enforceWritable(ctx, conn, operation, args);
+  }
 
   switch (name) {
     case "ibmi.objects.copy": {

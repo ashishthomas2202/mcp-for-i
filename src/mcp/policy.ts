@@ -107,6 +107,18 @@ export function checkClCommand(policy: ConnectionPolicy, command: string): strin
   return undefined;
 }
 
+/**
+ * Returns a reason when denyCommands names the CL command. For commands a
+ * tool builds itself (HLDJOB, ENDJRNPF, DLTJRNRCV ...): the deny list stops
+ * them too, while allowCommands stays about the CL an agent writes.
+ */
+export function checkClDenied(policy: ConnectionPolicy, command: string): string | undefined {
+  const name = normalizeClCommandName(command);
+  if (!name) return undefined;
+  const deny = (policy.denyCommands || []).map(normalizeCommandEntry).filter(Boolean);
+  return deny.some(entry => genericMatch(name, entry)) ? `command ${name} is in denyCommands` : undefined;
+}
+
 function hasCommandPolicy(policy: ConnectionPolicy) {
   return (policy.denyCommands || []).length > 0 || (policy.allowCommands || []).length > 0;
 }

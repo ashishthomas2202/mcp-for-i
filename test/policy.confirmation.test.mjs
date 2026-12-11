@@ -57,7 +57,8 @@ test("a guarded operation runs only after the user accepts the prompt", async ()
   assert.equal(prompts[0].operation, "qsys.write");
   assert.equal(prompts[0].connectionName, "DEV");
   assert.equal(prompts[0].toolName, "ibmi.objects.delete");
-  assert.equal(prompts[0].allowSession, true);
+  // A delete asks every time: no session allowance is offered for it.
+  assert.equal(prompts[0].allowSession, false);
   assert.ok(prompts[0].details.includes("library: DEVLIB"));
   assert.ok(prompts[0].details.includes("object: PGMA"));
   assert.ok(calls.sql.some(sql => sql.includes("DLTPGM")));
@@ -94,10 +95,28 @@ test("approvalMode agent keeps the old approve=true behavior without prompting",
 
 test("allowing for the session skips later prompts for the same operation and connection", async () => {
   const { conn } = fakeConn();
-  const { ctx, prompts } = context(conn, GUARDED, [{ allowed: true, forSession: true }]);
+  const { ctx, prompts } = context(conn, GUARDED, [{ allowed: true, forSession: true }, { allowed: true, forSession: true }]);
+  const change = { library: "DEVLIB", object: "PGMA", objectType: "*PGM", text: "x" };
+  await handleTool(ctx, "ibmi.objects.changeDescription", change);
+  await handleTool(ctx, "ibmi.objects.changeDescription", { ...change, object: "PGMB" });
+  assert.equal(prompts.length, 1);
+  assert.equal(prompts[0].allowSession, true);
+});
+
+test("a session allowance does not cover deletes, or CL and SQL that destroy", async () => {
+  const { conn } = fakeConn();
+  const yes = { allowed: true, forSession: true };
+  const { ctx, prompts } = context(conn, GUARDED, [yes, yes, yes, yes, yes, yes]);
+  await handleTool(ctx, "ibmi.objects.changeDescription", { library: "DEVLIB", object: "PGMA", objectType: "*PGM", text: "x" });
   await handleTool(ctx, "ibmi.objects.delete", DELETE_ARGS);
   await handleTool(ctx, "ibmi.objects.delete", { ...DELETE_ARGS, object: "PGMB" });
-  assert.equal(prompts.length, 1);
+  assert.deepEqual(prompts.map(p => p.allowSession), [true, false, false]);
+
+  // cl.run allowed for the session: an ordinary command no longer asks, DLTLIB still does.
+  await handleTool(ctx, "ibmi.cl.run", { command: "CRTLIB LIB(NEWLIB)" });
+  await handleTool(ctx, "ibmi.cl.run", { command: "ADDLIBLE LIB(NEWLIB)" });
+  await handleTool(ctx, "ibmi.cl.run", { command: "DLTLIB LIB(NEWLIB)" });
+  assert.deepEqual(prompts.slice(3).map(p => [p.operation, p.allowSession]), [["cl.run", true], ["cl.run", false]]);
 });
 
 test("power-user and operations outside requireApprovalFor do not prompt", async () => {
@@ -260,8 +279,11 @@ test("a client without elicitation is reported as unsupported", async () => {
 test("deleting a library under guarded is confirmed on its own, even after a session allowance", async () => {
   const { conn, calls } = fakeConn();
   const { ctx, prompts } = context(conn, GUARDED, [{ allowed: true, forSession: true }, { allowed: false }]);
+  await handleTool(ctx, "ibmi.objects.changeDescription", { library: "DEVLIB", object: "PGMA", objectType: "*PGM", text: "x" });
+  calls.sql.length = 0;
   const args = { library: "OLDLIB", objectType: "*LIB", confirmName: "OLDLIB" };
   await assert.rejects(handleTool(ctx, "ibmi.objects.delete", args), /was not confirmed/);
+  // Asked once for the library delete, not once as qsys.write and again as a library delete.
   assert.deepEqual(prompts.map(p => [p.operation, p.allowSession]), [["qsys.write", true], ["qsys.deleteLibrary", false]]);
   assert.ok(prompts[1].details.includes("confirmName: OLDLIB"));
   assert.equal(calls.sql.length, 0);
