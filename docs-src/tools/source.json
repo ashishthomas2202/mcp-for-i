@@ -1,0 +1,729 @@
+{
+  "ibmi.qsys.libraries.list": {
+    "summary": "List libraries on the system, optionally filtered by name.",
+    "details": "Reads `QSYS2.OBJECT_STATISTICS`. With no filter (or `*`, `*ALL`) it lists every library. A generic filter such as `DEV*` lists the `*LIB` objects in QSYS whose name matches, sorted by name. An exact name returns that one library.\n\nRead-only: allowed under every policy, including read-only.",
+    "params": {
+      "filter": "Library name, generic name ending or containing `*` (for example `APP*`), or `*` / `*ALL` for all libraries. Default `*`. Letters, digits, `#@$_.` and `*` only, up to 11 characters.",
+      "connectionName": "Saved connection name. Default: the active connection."
+    },
+    "returns": "An array of libraries, each with `library`, `name`, `type` (`*LIB`) and `text`.",
+    "example": {
+      "ask": "Which libraries start with APP?",
+      "arguments": { "filter": "APP*" },
+      "result": "[\n  { \"library\": \"APPLIB\", \"name\": \"APPLIB\", \"type\": \"*LIB\", \"text\": \"Order application\" },\n  { \"library\": \"APPTEST\", \"name\": \"APPTEST\", \"type\": \"*LIB\", \"text\": \"Test copy\" }\n]"
+    },
+    "notes": ["Listing every library on a large system can return thousands of rows; prefer a generic filter."],
+    "related": ["ibmi.qsys.objects.list", "ibmi.qsys.sourcefiles.list", "ibmi.qsys.libraries.create"]
+  },
+  "ibmi.qsys.objects.list": {
+    "summary": "List the objects in a library, optionally only some object types.",
+    "details": "Reads `QSYS2.OBJECT_STATISTICS(library, types, '*ALLSIMPLE')`. Type names are upper-cased and must be letters, digits or `*`.\n\nRead-only: allowed under every policy.",
+    "params": {
+      "library": "Library to list. Required.",
+      "types": "Object types to include, for example `[\"*PGM\", \"*SRVPGM\"]`. Default `[\"*ALL\"]`.",
+      "connectionName": "Saved connection name. Default: the active connection."
+    },
+    "returns": "An array of objects, each with `library`, `name`, `type`, `text` and `attribute` (for example `RPGLE`, `PF-DTA`, `CLLE`).",
+    "example": {
+      "ask": "What programs are in MYLIB?",
+      "arguments": { "library": "MYLIB", "types": ["*PGM"] },
+      "result": "[\n  { \"library\": \"MYLIB\", \"name\": \"ORDERS\", \"type\": \"*PGM\", \"text\": \"Order entry\", \"attribute\": \"RPGLE\" }\n]"
+    },
+    "related": ["ibmi.objects.describe", "ibmi.qsys.sourcefiles.list", "ibmi.programs.info"]
+  },
+  "ibmi.qsys.sourcefiles.list": {
+    "summary": "List the source physical files in a library.",
+    "details": "Asks the catalogue (`QSYS2.SYSTABLES`, `FILE_TYPE = 'S'`) which files are source files, so source files with any name are found, with their text. If the catalogue cannot be read it falls back to listing `*FILE` objects and keeping those with attribute `PF-SRC`; if none have that attribute, it keeps files whose name ends in `SRC`, and if there are none of those either it returns every file.\n\nRead-only: allowed under every policy.",
+    "params": {
+      "library": "Library to look in. Required.",
+      "connectionName": "Saved connection name. Default: the active connection."
+    },
+    "returns": "An array of files, each with `library`, `name`, `type` (`*FILE`), `text` and `attribute` (`PF-SRC` when found through the catalogue).",
+    "example": {
+      "ask": "What source files does MYLIB have?",
+      "arguments": { "library": "MYLIB" },
+      "result": "[\n  { \"library\": \"MYLIB\", \"name\": \"QCLSRC\", \"type\": \"*FILE\", \"text\": \"CL source\", \"attribute\": \"PF-SRC\" },\n  { \"library\": \"MYLIB\", \"name\": \"QRPGLESRC\", \"type\": \"*FILE\", \"text\": \"RPG source\", \"attribute\": \"PF-SRC\" }\n]"
+    },
+    "related": ["ibmi.qsys.members.list", "ibmi.qsys.sourcefiles.create"]
+  },
+  "ibmi.qsys.members.list": {
+    "summary": "List the members of a source file, as a plain array or as a filtered, paged list.",
+    "details": "Reads `QSYS2.SYSPARTITIONSTAT`.\n\n- With only `library` and `sourceFile`, it returns every member as an array (the original response shape).\n- With any filter (`member`, `memberPrefix`, `memberContains`, `sourceTypes`, `changedSince`), any paging argument (`limit`, `cursor`) or `responseFormat: \"page\"`, it returns one page sorted by member name, with line counts, last source change and record length.\n\nRead-only: allowed under every policy.",
+    "params": {
+      "connectionName": "Saved connection name. Default: the active connection.",
+      "library": "Library that holds the source file. Required.",
+      "sourceFile": "Source file name, for example `QRPGLESRC`. Required.",
+      "member": "Only this exact member.",
+      "memberPrefix": "Only members whose name starts with this text. `%` and `_` are removed from the value.",
+      "memberContains": "Only members whose name contains this text. `%` and `_` are removed from the value.",
+      "sourceTypes": "Only members of these source types, for example `[\"RPGLE\", \"SQLRPGLE\"]`.",
+      "changedSince": "Only members whose source changed at or after this time (any date/time JavaScript can parse, for example `2026-11-01T00:00:00Z`). Compared with `LAST_SOURCE_UPDATE_TIMESTAMP`.",
+      "limit": "Page size. Default 50, maximum 500.",
+      "cursor": "The `nextCursor` value from the previous page, to get the next page.",
+      "responseFormat": "`legacy-array` (the default when no filter or paging argument is given) or `page` to force the paged shape."
+    },
+    "returns": "Without filters: an array of members with `library`, `file`, `name`, `extension` (source type) and `text`. Paged: `items` (each also with `lines`, `rowCount`, `lastChanged`, `recordLength`), `returned`, `hasMore`, `nextCursor` and `observedAt`.",
+    "example": {
+      "ask": "List the RPG members in MYLIB/QRPGLESRC that start with ORD.",
+      "arguments": { "library": "MYLIB", "sourceFile": "QRPGLESRC", "memberPrefix": "ORD", "sourceTypes": ["RPGLE", "SQLRPGLE"], "limit": 20 },
+      "result": "{\n  \"items\": [\n    { \"library\": \"MYLIB\", \"file\": \"QRPGLESRC\", \"name\": \"ORDERS\", \"extension\": \"SQLRPGLE\", \"text\": \"Order entry\", \"lines\": 1840, \"rowCount\": 1840, \"lastChanged\": \"2026-11-30 14:02:11.000000\", \"recordLength\": 100 }\n  ],\n  \"returned\": 1,\n  \"hasMore\": false,\n  \"observedAt\": \"2026-12-11T09:15:02.118Z\"\n}"
+    },
+    "notes": ["`changedSince` is converted to a UTC timestamp before it is compared with the system's local change time, so allow for the time zone difference."],
+    "related": ["ibmi.qsys.members.read", "ibmi.source.resolve", "ibmi.members.describe"]
+  },
+  "ibmi.qsys.members.read": {
+    "summary": "Read a source member: the whole text, line ranges, or only its metadata and version.",
+    "details": "Two response shapes:\n\n- **Plain text** (no options): the member's source text, nothing else.\n- **Structured** (`responseFormat: \"structured\"` or any of `startLine`, `endLine`, `ranges`, `before`, `after`, `metadataOnly`, `expectedVersion`, `expectedSha256`, `forceFresh`): a JSON envelope with `identity`, `metadata`, `version`, `sha256`, `lineCount`, `cacheStatus`, `transport` and either `content` or `ranges`.\n\nHow it reads: when the connection setting `enableSourceDates` is on (the default) it reads the member with SQL through a QTEMP alias, which also captures each line's source date for a later write. If that fails it copies the member to a temporary stream file with `CPYTOSTMF` and checks the record count. Both paths give the same text: LF line endings and trailing blanks removed from every line.\n\nSize cap: a full read larger than the connection settings `sourceReadMaxBytes` (default 2,000,000) or `sourceReadMaxLines` (default 50,000) fails with `SOURCE_TOO_LARGE`. A setting of 0 turns that cap off. Read ranges instead, or search.\n\nRanges: up to 8 ranges per call, merged when they overlap, with `before`/`after` context lines. A response holds at most 2,000 lines; when cut it has `truncated: true` and `nextLine`.\n\nCache: structured reads keep up to 32 members for 2 minutes. A cached copy is only used after a quick check that the member's last-change time and record count are unchanged, so edits made elsewhere are seen at once.\n\nRead-only: allowed under every policy.",
+    "params": {
+      "connectionName": "Saved connection name. Default: the active connection.",
+      "library": "Library. Required.",
+      "sourceFile": "Source file. Required.",
+      "member": "Member. Required.",
+      "startLine": "First line to return (1-based). Without `endLine` it reads to the end of the member.",
+      "endLine": "Last line to return. Without `startLine` the range starts at line 1.",
+      "ranges": "Several line ranges, each `{ \"start\": n, \"end\": m }`. Only the first 8 are used.",
+      "before": "Extra lines of context before each range, 0 to 200. Default 0.",
+      "after": "Extra lines of context after each range, 0 to 200. Default 0.",
+      "metadataOnly": "true: return the member's catalogue data and change marker without downloading the text. `version` and `sha256` are included only when a still-valid cached copy exists.",
+      "expectedVersion": "The `version` from an earlier structured read. If the member has changed since, the call returns a `VERSION_CONFLICT` error.",
+      "expectedSha256": "The `sha256` from an earlier structured read; same check as `expectedVersion`.",
+      "forceFresh": "true: ignore the cache and read the member from the system.",
+      "responseFormat": "`text` (plain source text, the default when no other option is given) or `structured` (the JSON envelope)."
+    },
+    "returns": "Plain text, or a JSON envelope with `status`, `identity`, `metadata`, `version` (`<last change time>:<first 16 hex digits of sha256>`), `sha256`, `observedAt`, `lineCount`, `transport` (`sql-member` or `cpytostmf`), `cacheStatus` (`hit`, `miss` or `coalesced`), `warnings`, and `content` or `ranges` (each with `start`, `end` and numbered `lines`).",
+    "example": {
+      "ask": "Show me lines 120 to 160 of MYLIB/QRPGLESRC(ORDERS).",
+      "arguments": { "library": "MYLIB", "sourceFile": "QRPGLESRC", "member": "ORDERS", "startLine": 120, "endLine": 160 },
+      "result": "{\n  \"status\": \"found\",\n  \"identity\": { \"library\": \"MYLIB\", \"sourceFile\": \"QRPGLESRC\", \"member\": \"ORDERS\" },\n  \"version\": \"2026-11-30 14:02:11.000000:9f2c41d07a6be311\",\n  \"lineCount\": 1840,\n  \"cacheStatus\": \"miss\",\n  \"ranges\": [ { \"start\": 120, \"end\": 160, \"lines\": [ { \"number\": 120, \"content\": \"       dcl-proc calcTotal;\" } ] } ]\n}"
+    },
+    "notes": [
+      "A range past the end of the member returns no lines and a warning, not an error.",
+      "A plain-text read downloads the member before the size check, so for very large members ask for metadataOnly first."
+    ],
+    "related": ["ibmi.qsys.members.write", "ibmi.source.inspect", "ibmi.search.members", "ibmi.members.describe"]
+  },
+  "ibmi.qsys.members.write": {
+    "summary": "Replace the whole text of a source member, optionally only if nobody changed it since you read it.",
+    "details": "The `content` becomes the member's complete text.\n\n- **Source dates on** (`enableSourceDates`, the default): the new text is compared with the text last read, line by line. Unchanged lines keep their old SRCDAT; new and changed lines get today's date. Sequence numbers are renumbered from 1 (in steps of 0.01 when the member has 10,000 lines or more). Lines longer than the record length are cut. The write runs as an SQL script with `RUNSQLSTM` that fills a QTEMP copy, clears the member with `CLRPFM` and inserts the new records.\n- If that fails, or source dates are off, the text is copied in with `CPYFRMSTMF ... MBROPT(*REPLACE)` (no source dates kept).\n\nVersion check: pass `expectedVersion` or `expectedSha256` from a structured read. The member is re-read just before the write; if it changed, nothing is written and a `VERSION_CONFLICT` error comes back. The check and the write are two separate steps, so a change made in the instant between them is not detected.\n\nApproval: refused in read-only mode and under the read-only policy. Under the default guarded policy it is checked as `qsys.write` and the person is asked to approve (they can allow it for the session). With `approvalMode: \"agent\"` the agent must pass `approve: true` instead; with `\"host\"` the client approves it unless the library is outside `trustedLibraries`.",
+    "params": {
+      "connectionName": "Saved connection name. Default: the active connection.",
+      "library": "Library. Required.",
+      "sourceFile": "Source file. Required.",
+      "member": "Member. Required.",
+      "content": "The complete new source text, lines separated by LF. Required.",
+      "expectedVersion": "The `version` from your last structured read. The write is refused if the member has changed since.",
+      "expectedSha256": "The `sha256` from your last structured read; same check as `expectedVersion`.",
+      "responseFormat": "`text` (reply `OK`, details in structured content) or `structured` (reply is the JSON result). A version check always returns JSON.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to approve the write. Ignored otherwise."
+    },
+    "returns": "`OK`, or JSON with `status: \"written\"`, `identity`, `modified`, the new `version`, `sha256`, `lineCount` and `observedAt`, plus `previousVersion` and `previousSha256` when a version check was made. On a conflict: an error with `code: \"VERSION_CONFLICT\"`, `currentVersion`, `currentSha256` and `modified: false`.",
+    "example": {
+      "ask": "Save my change to ORDERS, but only if nobody edited it since I read it.",
+      "arguments": { "library": "MYLIB", "sourceFile": "QRPGLESRC", "member": "ORDERS", "content": "**free\nctl-opt dftactgrp(*no);\n...", "expectedVersion": "2026-11-30 14:02:11.000000:9f2c41d07a6be311" },
+      "result": "{\n  \"status\": \"written\",\n  \"identity\": { \"library\": \"MYLIB\", \"sourceFile\": \"QRPGLESRC\", \"member\": \"ORDERS\" },\n  \"modified\": true,\n  \"previousVersion\": \"2026-11-30 14:02:11.000000:9f2c41d07a6be311\",\n  \"version\": \"2026-12-11 09:20:45.000000:1b77e0c9a4d2f580\",\n  \"lineCount\": 1843\n}"
+    },
+    "notes": [
+      "To change a few lines, read the member, edit the text and write the whole text back.",
+      "Use the returned version as expectedVersion for your next write to chain edits safely.",
+      "To make a new member, create it first with ibmi.qsys.members.create."
+    ],
+    "related": ["ibmi.qsys.members.read", "ibmi.qsys.members.create", "ibmi.members.uploadChanged"]
+  },
+  "ibmi.qsys.members.create": {
+    "summary": "Add a new, empty member to a source file.",
+    "details": "Runs `ADDPFM FILE(library/sourceFile) MBR(member) SRCTYPE(srctype)` through QShell. Fails if the member already exists.\n\nApproval: refused in read-only mode and under the read-only policy; checked as `qsys.write` (asks the person under the default guarded policy).",
+    "params": {
+      "library": "Library. Required.",
+      "sourceFile": "Source file. Required.",
+      "member": "New member name. Required.",
+      "srctype": "Source type, for example `RPGLE`, `CLLE`, `SQLRPGLE`. Default `*NONE`.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to approve. Ignored otherwise.",
+      "connectionName": "Saved connection name. Default: the active connection."
+    },
+    "returns": "`OK` when the member was added; an error with the IBM i message when not.",
+    "example": {
+      "ask": "Create a new RPGLE member ORDHIST in MYLIB/QRPGLESRC.",
+      "arguments": { "library": "MYLIB", "sourceFile": "QRPGLESRC", "member": "ORDHIST", "srctype": "RPGLE" },
+      "result": "OK"
+    },
+    "related": ["ibmi.qsys.members.write", "ibmi.qsys.members.changeText", "ibmi.qsys.sourcefiles.create"]
+  },
+  "ibmi.qsys.members.rename": {
+    "summary": "Rename a source member.",
+    "details": "Runs `RNMM FILE(library/sourceFile) MBR(member) NEWMBR(newMember)` through QShell.\n\nApproval: refused in read-only mode and under the read-only policy. Checked as `members.rename` (`qsys.write` for the policy lists): under the default guarded policy the person is asked. In host approval mode it is in the default `alwaysConfirm` list, so the person is asked every time.",
+    "params": {
+      "library": "Library. Required.",
+      "sourceFile": "Source file. Required.",
+      "member": "Current member name. Required.",
+      "newMember": "New member name. Required.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to approve. Ignored otherwise.",
+      "connectionName": "Saved connection name. Default: the active connection."
+    },
+    "returns": "`OK` when renamed; an error with the IBM i message when not.",
+    "example": {
+      "ask": "Rename ORDHIST to ORDHIST2 in MYLIB/QRPGLESRC.",
+      "arguments": { "library": "MYLIB", "sourceFile": "QRPGLESRC", "member": "ORDHIST", "newMember": "ORDHIST2" },
+      "result": "OK"
+    },
+    "notes": ["Programs keep recording the old member name as their source until they are compiled again."],
+    "related": ["ibmi.qsys.members.copy", "ibmi.qsys.members.delete"]
+  },
+  "ibmi.qsys.members.delete": {
+    "summary": "Remove a member from a source file.",
+    "details": "Runs `RMVM FILE(library/sourceFile) MBR(member)` through QShell. The member's text is gone afterwards; there is no undo.\n\nApproval: refused in read-only mode and under the read-only policy. Checked as `members.delete` (`qsys.write` for the policy lists): under the default guarded policy the person is asked. In host approval mode it is in the default `alwaysConfirm` list, so the person is asked every time.",
+    "params": {
+      "library": "Library. Required.",
+      "sourceFile": "Source file. Required.",
+      "member": "Member to remove. Required.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to approve. Ignored otherwise.",
+      "connectionName": "Saved connection name. Default: the active connection."
+    },
+    "returns": "`OK` when removed; an error with the IBM i message when not.",
+    "example": {
+      "ask": "Delete the member ORDOLD from MYLIB/QRPGLESRC.",
+      "arguments": { "library": "MYLIB", "sourceFile": "QRPGLESRC", "member": "ORDOLD" },
+      "result": "OK"
+    },
+    "notes": ["Copy the member somewhere first with ibmi.qsys.members.copy if you may need it again."],
+    "related": ["ibmi.qsys.members.copy", "ibmi.qsys.members.rename"]
+  },
+  "ibmi.qsys.sourcefiles.create": {
+    "summary": "Create a source physical file.",
+    "details": "Runs `CRTSRCPF FILE(library/sourceFile) RCDLEN(rcdlen)` through QShell. The record length includes the 12 bytes of sequence number and date, so the default 112 leaves 100 characters of source per line.\n\nApproval: refused in read-only mode and under the read-only policy; checked as `qsys.write` (asks the person under the default guarded policy).",
+    "params": {
+      "library": "Library to create the file in. Required.",
+      "sourceFile": "New source file name, for example `QRPGLESRC`. Required.",
+      "rcdlen": "Record length, 13 to 32766. Default 112.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to approve. Ignored otherwise.",
+      "connectionName": "Saved connection name. Default: the active connection."
+    },
+    "returns": "`OK` when created; an error with the IBM i message when not.",
+    "example": {
+      "ask": "Create a QSQLSRC source file in MYLIB.",
+      "arguments": { "library": "MYLIB", "sourceFile": "QSQLSRC" },
+      "result": "OK"
+    },
+    "related": ["ibmi.qsys.members.create", "ibmi.qsys.sourcefiles.list"]
+  },
+  "ibmi.qsys.libraries.create": {
+    "summary": "Create a library.",
+    "details": "Runs `CRTLIB LIB(library)` through QShell with the system defaults for every other parameter.\n\nApproval: refused in read-only mode and under the read-only policy; checked as `qsys.write` (asks the person under the default guarded policy).",
+    "params": {
+      "library": "New library name. Required.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to approve. Ignored otherwise.",
+      "connectionName": "Saved connection name. Default: the active connection."
+    },
+    "returns": "`OK` when created; an error with the IBM i message when not.",
+    "example": {
+      "ask": "Create a library called APPTEST.",
+      "arguments": { "library": "APPTEST" },
+      "result": "OK"
+    },
+    "related": ["ibmi.libraries.copy", "ibmi.qsys.sourcefiles.create"]
+  },
+  "ibmi.qsys.members.copy": {
+    "summary": "Copy a source member to another member, source file or library.",
+    "details": "Runs `CPYSRCF FROMFILE(library/sourceFile) TOFILE(toLibrary/toSourceFile) FROMMBR(member) TOMBR(toMember) MBROPT(*REPLACE)`, then `CHGPFM` on the copy to carry over the source type and text, which CPYSRCF does not copy.\n\n- Each target part defaults to the source value; at least one must differ.\n- If the target member exists and `replace` is not true, nothing is copied and an error says so.\n- Copying into an IBM system library (`QSYS*`, `QUSRSYS`, `SYSIBM` and similar, or a name starting with `#`) is refused.\n- The built command is checked against the command policy, and both libraries against the library policy.\n\nApproval: refused in read-only mode and under the read-only policy; checked as `qsys.write` (asks the person under the default guarded policy).",
+    "params": {
+      "library": "Library of the member to copy. Required.",
+      "sourceFile": "Source file of the member to copy. Required.",
+      "member": "Member to copy. Required.",
+      "toLibrary": "Target library. Default: `library`.",
+      "toSourceFile": "Target source file. Default: `sourceFile`. It must already exist.",
+      "toMember": "Target member name. Default: `member`.",
+      "replace": "true: replace the target member if it exists. Default false.",
+      "connectionName": "Saved connection name. Default: the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to approve. Ignored otherwise."
+    },
+    "returns": "JSON with `ok`, `code`, `command` and the command output. A failing command comes back as an error naming the command and the IBM i message.",
+    "example": {
+      "ask": "Make a backup copy of ORDERS called ORDERSBK in the same source file.",
+      "arguments": { "library": "MYLIB", "sourceFile": "QRPGLESRC", "member": "ORDERS", "toMember": "ORDERSBK" },
+      "result": "{ \"ok\": true, \"code\": 0, \"command\": \"CPYSRCF FROMFILE(MYLIB/QRPGLESRC) TOFILE(MYLIB/QRPGLESRC) FROMMBR(ORDERS) TOMBR(ORDERSBK) MBROPT(*REPLACE)\" }"
+    },
+    "related": ["ibmi.qsys.members.rename", "ibmi.objects.copy", "ibmi.compare.text"]
+  },
+  "ibmi.qsys.members.changeText": {
+    "summary": "Change a member's text description.",
+    "details": "Runs `CHGPFM FILE(library/sourceFile) MBR(member) TEXT('...')`. An empty or blank text sets `*BLANK`. Members in IBM system libraries are refused. The command and library are checked against the policy.\n\nApproval: refused in read-only mode and under the read-only policy; checked as `qsys.write` (asks the person under the default guarded policy).",
+    "params": {
+      "library": "Library. Required.",
+      "sourceFile": "Source file. Required.",
+      "member": "Member. Required.",
+      "text": "New description, up to 50 characters, no control characters. Empty sets `*BLANK`. Required.",
+      "connectionName": "Saved connection name. Default: the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to approve. Ignored otherwise."
+    },
+    "returns": "JSON with `ok`, `code` and `command`; an error with the IBM i message when the command fails.",
+    "example": {
+      "ask": "Set the description of ORDERS to 'Order entry, web and phone'.",
+      "arguments": { "library": "MYLIB", "sourceFile": "QRPGLESRC", "member": "ORDERS", "text": "Order entry, web and phone" }
+    },
+    "related": ["ibmi.qsys.members.changeType", "ibmi.members.describe"]
+  },
+  "ibmi.qsys.members.changeType": {
+    "summary": "Change a member's source type, for example from RPGLE to SQLRPGLE.",
+    "details": "Runs `CHGPFM FILE(library/sourceFile) MBR(member) SRCTYPE(srctype)`. Members in IBM system libraries are refused. The command and library are checked against the policy.\n\nApproval: refused in read-only mode and under the read-only policy; checked as `qsys.write` (asks the person under the default guarded policy).",
+    "params": {
+      "library": "Library. Required.",
+      "sourceFile": "Source file. Required.",
+      "member": "Member. Required.",
+      "srctype": "New source type, up to 10 characters (letters, digits, `#@$_.`), or `*NONE`. Required.",
+      "connectionName": "Saved connection name. Default: the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to approve. Ignored otherwise."
+    },
+    "returns": "JSON with `ok`, `code` and `command`; an error with the IBM i message when the command fails.",
+    "example": {
+      "ask": "ORDERS now has embedded SQL; change its type to SQLRPGLE.",
+      "arguments": { "library": "MYLIB", "sourceFile": "QRPGLESRC", "member": "ORDERS", "srctype": "SQLRPGLE" }
+    },
+    "notes": ["The source type decides which compile actions apply and how ibmi.source.inspect parses the member."],
+    "related": ["ibmi.qsys.members.changeText", "ibmi.members.describe"]
+  },
+  "ibmi.search.members": {
+    "summary": "Search the members of a source file for one or more words or phrases.",
+    "details": "Runs `pfgrep` when it is installed on the system, otherwise `grep`, over `/QSYS.LIB/library.LIB/sourceFile.FILE`. Terms are matched literally (no regular expressions) and sent on standard input, never through the shell. A line matches when it contains any of the terms. The search is case-insensitive unless `caseSensitive` is true.\n\n- At most `maxMatches` matching lines come back (default 100, maximum 1,000). The cap is applied on the system while the search runs. When more exist, `truncated` is true and `truncatedReason` says why.\n- With `before`/`after`, context lines come back too, each line marked `kind: \"match\"` or `\"context\"`. pfgrep cannot give lines before a match; a warning says so.\n\nRead-only: allowed under every policy.",
+    "params": {
+      "connectionName": "Saved connection name. Default: the active connection.",
+      "library": "Library. Required.",
+      "sourceFile": "Source file to search. Required.",
+      "term": "Text to find. Give `term` or `terms` (or both).",
+      "terms": "Several texts to find in one pass, up to 20 in total with `term`. A line matching any of them is returned.",
+      "members": "Which members: a name, a generic name such as `ORD*`, or a list of names. Default `*` (all).",
+      "caseSensitive": "true: match case exactly. Default false.",
+      "before": "Context lines before each match, 0 to 50. Default 0. Not available with pfgrep.",
+      "after": "Context lines after each match, 0 to 50. Default 0.",
+      "maxMatches": "Most matching lines to return, 1 to 1,000. Default 100."
+    },
+    "returns": "`terms`, `hits` (one per member, with `path` and `lines`, each line with `number`, `content` and `kind`), `matchCount`, `maxMatches`, `truncated`, `truncatedReason` (`max-matches` or `output-limit`) and `warnings`.",
+    "example": {
+      "ask": "Where is CUSTMAST used in the RPG source in MYLIB?",
+      "arguments": { "library": "MYLIB", "sourceFile": "QRPGLESRC", "term": "CUSTMAST", "after": 1 },
+      "result": "{\n  \"terms\": [\"CUSTMAST\"],\n  \"hits\": [\n    { \"path\": \"ORDERS.MBR\", \"lines\": [\n      { \"number\": 14, \"content\": \"dcl-f CUSTMAST keyed;\", \"kind\": \"match\" },\n      { \"number\": 15, \"content\": \"dcl-f ORDHDR usage(*update);\", \"kind\": \"context\" } ] }\n  ],\n  \"matchCount\": 1,\n  \"truncated\": false\n}"
+    },
+    "notes": ["When truncated is true, narrow the members or use more specific terms rather than raising maxMatches."],
+    "related": ["ibmi.source.inspect", "ibmi.search.changedLines", "ibmi.qsys.members.read"]
+  },
+  "ibmi.search.changedLines": {
+    "summary": "Find source lines whose change date (SRCDAT) falls in a date range.",
+    "details": "Reads each member through a QTEMP alias with SQL and returns the lines whose SRCDAT is between `from` and `to`. Works on one member, or on every member of the source file matching a generic name.\n\n- SRCDAT holds a two-digit year: 40 to 99 are read as 1940 to 1999, 00 to 39 as 2000 to 2039. Lines with no date are never returned.\n- `maxLines` and `maxMembers` cap the work; `truncated` and `truncatedReason` say when either was reached.\n- In a generic search, a member that cannot be read is listed under `errors` and the search goes on.\n\nRead-only: allowed under every policy.",
+    "params": {
+      "connectionName": "Saved connection name. Default: the active connection.",
+      "library": "Library. Required.",
+      "sourceFile": "Source file. Required.",
+      "member": "A member name, or a generic name with `*` such as `ORD*`. Default `*ALL`.",
+      "memberType": "Only members of this source type. Used with a generic `member` only.",
+      "from": "First date, inclusive. `YYYY-MM-DD` (also accepts `YYYYMMDD` or a six-digit `YYMMDD`). Required.",
+      "to": "Last date, inclusive, same formats. Default today.",
+      "maxLines": "Most lines to return, 1 to 5,000. Default 500.",
+      "maxMembers": "Most members to search, 1 to 500. Default 50."
+    },
+    "returns": "`library`, `sourceFile`, `member`, `from`, `to`, `membersSearched`, `hits` (each with `member`, `line`, `sequence`, `date`, `text`), `returned`, `truncated`, `truncatedReason` and `errors`.",
+    "example": {
+      "ask": "What lines changed in the ORD* members since November 1?",
+      "arguments": { "library": "MYLIB", "sourceFile": "QRPGLESRC", "member": "ORD*", "from": "2026-11-01" },
+      "result": "{\n  \"member\": \"ORD*\",\n  \"from\": \"2026-11-01\",\n  \"to\": \"2026-12-11\",\n  \"membersSearched\": 4,\n  \"hits\": [ { \"member\": \"ORDERS\", \"line\": 212, \"sequence\": 212, \"date\": \"2026-11-30\", \"text\": \"   if ordTotal > creditLimit;\" } ],\n  \"returned\": 1,\n  \"truncated\": false\n}"
+    },
+    "notes": ["Dates are only as good as the editor that wrote them; tools that replace a whole member without source dates reset every line."],
+    "related": ["ibmi.search.members", "ibmi.qsys.members.list"]
+  },
+  "ibmi.source.resolve": {
+    "summary": "Find which source file in a library holds a member of a given name.",
+    "details": "Looks the member up in `QSYS2.SYSPARTITIONSTAT` for the whole library in one query, so you do not have to list every source file. Use it when you know a member name (for example from a program name) but not its source file.\n\nRead-only: allowed under every policy.",
+    "params": {
+      "connectionName": "Saved connection name. Required for this tool.",
+      "library": "Library to look in. Required.",
+      "member": "Exact member name. Required.",
+      "candidateSourceFiles": "Only look in these source files. The order also ranks the results: earlier files come first.",
+      "sourceTypes": "Only members of these source types.",
+      "limit": "Most candidates to return, 1 to 50. Default 20."
+    },
+    "returns": "`status` (`found` for exactly one match, `ambiguous` for several, `not-found`), `library`, `member`, `candidates` (each with `file`, `name`, `extension`, `text`, `lines`, `lastChanged`, `recordLength`), `returned` and `observedAt`.",
+    "example": {
+      "ask": "Which source file in MYLIB has the member ORDERS?",
+      "arguments": { "connectionName": "DEV400", "library": "MYLIB", "member": "ORDERS" },
+      "result": "{\n  \"status\": \"found\",\n  \"library\": \"MYLIB\",\n  \"member\": \"ORDERS\",\n  \"candidates\": [ { \"library\": \"MYLIB\", \"file\": \"QRPGLESRC\", \"name\": \"ORDERS\", \"extension\": \"SQLRPGLE\", \"lines\": 1840 } ],\n  \"returned\": 1\n}"
+    },
+    "related": ["ibmi.source.inspect", "ibmi.objects.describe", "ibmi.source.locateStatement"]
+  },
+  "ibmi.source.inspect": {
+    "summary": "Run several look-ups on one source member in a single call: metadata, outline, search, line ranges and dependencies.",
+    "details": "Reads the member once (using the same cache and version as `ibmi.qsys.members.read`) and runs 1 to 8 operations on that one copy, so all results agree with each other.\n\n- Without `sourceFile`, the member is first found as with `ibmi.source.resolve`. If that does not give exactly one match, the call returns the resolution (`not-found` or `ambiguous` with the candidates) and runs no operations.\n- `metadata`: the catalogue data.\n- `outline`: procedures, subroutines, data structures, files, record formats and so on, by source type (RPG, CL, SQL, DDS, COBOL, C).\n- `search`: lines containing `query` or any of `terms` (up to 20), case-insensitive, with `before`/`after` context (0 to 50) and `maxMatches` (default 100, max 1,000).\n- `read_ranges`: `ranges` with `before`/`after` context, as in members.read. Without ranges it returns the whole text, or omits it with a warning when the member is over the size cap.\n- `dependencies`: called programs and procedures, files, copy members and SQL tables the source refers to.\n\nRead-only: allowed under every policy.",
+    "params": {
+      "connectionName": "Saved connection name. Required for this tool.",
+      "library": "Library. Required.",
+      "sourceFile": "Source file. If left out, the member is looked up across the library's source files.",
+      "member": "Member. Required.",
+      "candidateSourceFiles": "When `sourceFile` is left out: only look in these source files, in this order of preference.",
+      "sourceTypes": "When `sourceFile` is left out: only members of these source types.",
+      "operations": "1 to 8 operations. Each has `operation` (`metadata`, `outline`, `search`, `read_ranges` or `dependencies`) and, as needed, `query`, `terms`, `ranges`, `before`, `after`, `maxMatches`. Required.",
+      "expectedVersion": "Refuse with `VERSION_CONFLICT` if the member's version is no longer this one.",
+      "expectedSha256": "Refuse with `VERSION_CONFLICT` if the member's sha256 is no longer this one.",
+      "forceFresh": "true: ignore the cache and read the member from the system."
+    },
+    "returns": "`status`, `identity`, `version`, `sha256`, `observedAt`, `cacheStatus`, `warnings`, `resolution` (when the source file was looked up) and `results`: one entry per operation, in order, each with its `operation` and its data (`metadata`, `symbols`, `matches`, `ranges` or `dependencies`, plus `language` for outline and dependencies).",
+    "example": {
+      "ask": "Give me an outline of ORDERS and show where it calls other programs.",
+      "arguments": { "connectionName": "DEV400", "library": "MYLIB", "member": "ORDERS", "operations": [ { "operation": "outline" }, { "operation": "dependencies" } ] },
+      "result": "{\n  \"status\": \"found\",\n  \"identity\": { \"library\": \"MYLIB\", \"sourceFile\": \"QRPGLESRC\", \"member\": \"ORDERS\" },\n  \"results\": [\n    { \"operation\": \"outline\", \"language\": \"rpg\", \"symbols\": [ { \"name\": \"calcTotal\", \"kind\": \"procedure\", \"line\": 120 } ] },\n    { \"operation\": \"dependencies\", \"language\": \"rpg\", \"dependencies\": [ { \"name\": \"CUSTMAST\", \"kind\": \"file\", \"line\": 14, \"via\": \"dcl-f\" } ] }\n  ]\n}"
+    },
+    "notes": ["The outline and dependency parsers work line by line and favour precision: a dynamic call (a program name held in a variable) cannot be resolved."],
+    "related": ["ibmi.source.resolve", "ibmi.qsys.members.read", "ibmi.search.members", "ibmi.objects.whereUsed"]
+  },
+  "ibmi.source.locateStatement": {
+    "summary": "Turn a program and statement number from a job log or call stack into the source member and line.",
+    "details": "Steps:\n\n1. Finds the program in `QSYS2.PROGRAM_INFO` and its modules in `QSYS2.BOUND_MODULE_INFO`. With several modules it uses `module` if given, otherwise the entry module (with a note), and asks for `module` if it cannot choose.\n2. Takes the source member (or stream file) the module was compiled from.\n3. Says whether the member has changed since the compile (`sourceChangedSinceCompile`).\n4. Reads the member through a QTEMP alias and looks for the line whose sequence number equals the statement (statement 1200 is sequence 0012.00).\n\n`confidence` is `exact` for CL (statement numbers are sequence numbers), `probable` for other languages when one line matches (right when compiled with `OPTION(*SRCSTMT)`), and `unknown` otherwise, with `notes` saying why and what to read instead. A hexadecimal statement is a machine instruction number and has no source line.\n\nRead-only: allowed under every policy.",
+    "params": {
+      "library": "The program's library. Required.",
+      "program": "Program or service program name. Required.",
+      "objectType": "`*PGM` or `*SRVPGM`. Needed only when both exist with that name.",
+      "module": "The module the message names (From module or To module). Needed when the program has several modules.",
+      "statement": "The statement number from the message or call stack. Required.",
+      "connectionName": "Saved connection name. Default: the active connection."
+    },
+    "returns": "`program` (`library`, `name`, `objectType`, `module`, `attribute`, `debugData`), `source` (`library`, `file`, `member` or `streamFile`), `statement`, `line`, `lineText`, `confidence`, `sourceChangedSinceCompile`, `modules` (when a module must be chosen) and `notes`.",
+    "example": {
+      "ask": "The job log says ORDERS failed at statement 21200. Which line is that?",
+      "arguments": { "library": "MYLIB", "program": "ORDERS", "statement": "21200" },
+      "result": "{\n  \"program\": { \"library\": \"MYLIB\", \"name\": \"ORDERS\", \"objectType\": \"*PGM\", \"module\": \"ORDERS\", \"attribute\": \"SQLRPGLE\" },\n  \"source\": { \"library\": \"MYLIB\", \"file\": \"QRPGLESRC\", \"member\": \"ORDERS\" },\n  \"statement\": \"21200\",\n  \"line\": 212,\n  \"lineText\": \"   if ordTotal > creditLimit;\",\n  \"confidence\": \"probable\",\n  \"sourceChangedSinceCompile\": false,\n  \"notes\": [\"The statement matches one source sequence number. ...\"]\n}"
+    },
+    "notes": ["Without OPTION(*SRCSTMT) the statement number counts lines of the compile listing; read the listing with ibmi.compile.listing."],
+    "related": ["ibmi.programs.info", "ibmi.compile.listing", "ibmi.qsys.members.read"]
+  },
+  "ibmi.members.downloadAll": {
+    "summary": "Download every member of a source file, or of all source files in a library, into a local folder tree.",
+    "details": "Writes each member to `localPath/LIBRARY/SOURCEFILE/MEMBER.ext`, where `ext` is the member's source type in lower case (`mbr` when the type is blank). It also writes a manifest, `.mcp-for-i-members.json`, in `localPath` with each member's source type, text, version, sha256 and last-change time, which `ibmi.members.uploadChanged` uses to find changes and conflicts.\n\n- A local file that already holds the same text is left alone (`unchanged`).\n- A local file edited since the last download (or present but not in the manifest) is kept and reported in `skipped`, unless `overwrite` is true.\n- `maxMembers` caps the number of members across all source files; `truncated` says when it was reached.\n\n`localPath` must be inside the allowed local roots. Nothing on the IBM i changes, so this tool is not refused by the read-only policy.",
+    "params": {
+      "connectionName": "Saved connection name. Default: the active connection.",
+      "localPath": "Local root folder of the tree. Required.",
+      "library": "Library to download from. Required.",
+      "sourceFile": "One source file. Leave out `sourceFile` and `sourceFiles` to download every source file in the library.",
+      "sourceFiles": "Several source files.",
+      "memberPrefix": "Only members whose name starts with this text.",
+      "sourceTypes": "Only members of these source types.",
+      "maxMembers": "Most members to download, 1 to 5,000. Default 500.",
+      "overwrite": "true: replace local files that were edited since the last download. Default false."
+    },
+    "returns": "`localRoot`, `library`, `sourceFiles`, `manifestPath`, `truncated`, `summary` (counts of `members`, `downloaded`, `unchanged`, `skipped`, `failed`) and the lists `downloaded`, `unchanged`, `skipped`, `failed`.",
+    "example": {
+      "ask": "Download all the RPG source from MYLIB into my work folder.",
+      "arguments": { "localPath": "~/work/mylib", "library": "MYLIB", "sourceFile": "QRPGLESRC" },
+      "result": "{\n  \"library\": \"MYLIB\",\n  \"sourceFiles\": [\"QRPGLESRC\"],\n  \"manifestPath\": \"/Users/dev/work/mylib/.mcp-for-i-members.json\",\n  \"truncated\": false,\n  \"summary\": { \"members\": 42, \"downloaded\": 42, \"unchanged\": 0, \"skipped\": 0, \"failed\": 0 }\n}"
+    },
+    "related": ["ibmi.members.uploadChanged", "ibmi.qsys.members.list"]
+  },
+  "ibmi.members.uploadChanged": {
+    "summary": "Upload the members you changed in a local folder tree back to the IBM i, refusing any that changed there in the meantime.",
+    "details": "Walks `localPath/LIBRARY/SOURCEFILE/MEMBER.ext` (the layout `ibmi.members.downloadAll` writes) and compares each file with the manifest.\n\n- A file whose text still matches the manifest is skipped without contacting the IBM i.\n- For a changed file, the member on the IBM i is checked. If its last-change time is still the one recorded, it is uploaded. Otherwise its text is compared: identical text is recorded as `alreadyInSync`; different text is a **conflict** and is not written unless `force` is true. A member that exists on the IBM i but is not in the manifest is also a conflict.\n- A member that does not exist is created with `ADDPFM`, using the source type from the manifest or the file extension (unless `createMissing` is false).\n- Each upload works like `ibmi.qsys.members.write` (source dates kept when enabled). The manifest is updated with each member's new version.\n- `dryRun` reports what would be uploaded (`planned`) and writes nothing.\n\nApproval: unless `dryRun`, refused in read-only mode and under the read-only policy; checked once as `qsys.write` for the whole run (asks the person under the default guarded policy). Libraries blocked by the library policy are skipped.",
+    "params": {
+      "connectionName": "Saved connection name. Default: the active connection.",
+      "localPath": "Local root folder of the tree. Required.",
+      "library": "Only upload members of this library.",
+      "sourceFile": "Only upload members of this source file.",
+      "members": "Only upload these member names.",
+      "force": "true: overwrite members that changed on the IBM i since download. Default false.",
+      "createMissing": "true (default): create members that do not exist on the IBM i. false: skip them.",
+      "dryRun": "true: only report what would be uploaded. Default false.",
+      "maxMembers": "Most members to upload in this run, 1 to 5,000. Default 500.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to approve. Ignored otherwise."
+    },
+    "returns": "`localRoot`, `dryRun`, `force`, `manifestFound`, `manifestPath`, `truncated`, `summary` (counts) and the lists `planned`, `uploaded` (with `action` and new `version`), `conflicts` (with `reason`, `expectedVersion`, `actualVersion`), `skipped`, `failed`, `unchanged`, `alreadyInSync`. Any conflict or failure makes the result an error that still carries all of this.",
+    "example": {
+      "ask": "What would be uploaded from my work folder? Don't write anything yet.",
+      "arguments": { "localPath": "~/work/mylib", "dryRun": true },
+      "result": "{\n  \"dryRun\": true,\n  \"manifestFound\": true,\n  \"summary\": { \"candidates\": 42, \"planned\": 2, \"uploaded\": 0, \"unchanged\": 39, \"alreadyInSync\": 0, \"conflicts\": 1, \"skipped\": 0, \"failed\": 0 },\n  \"planned\": [ { \"path\": \"MYLIB/QRPGLESRC/ORDERS.sqlrpgle\", \"action\": \"update\" }, { \"path\": \"MYLIB/QRPGLESRC/ORDHIST.rpgle\", \"action\": \"create\", \"sourceType\": \"RPGLE\" } ],\n  \"conflicts\": [ { \"path\": \"MYLIB/QRPGLESRC/ORDPRT.rpgle\", \"reason\": \"member changed on the IBM i since download\" } ]\n}"
+    },
+    "notes": ["Line endings are turned into LF before comparing and uploading.", "Deleting a local file does not delete the member on the IBM i."],
+    "related": ["ibmi.members.downloadAll", "ibmi.qsys.members.write", "ibmi.compare.text"]
+  },
+  "ibmi.members.describe": {
+    "summary": "Describe a member: source type, text, record count, dates, size, record length and CCSID.",
+    "details": "Reads `QSYS2.SYSPARTITIONSTAT` for the member, `QSYS2.SYSTABLES` for the file's record length and text, and the CCSID of the `SRCDTA` column from `QSYS2.SYSCOLUMNS`. Downloads no source text.\n\nRead-only: allowed under every policy.",
+    "params": {
+      "library": "Library. Required.",
+      "sourceFile": "File that holds the member, usually a source physical file. Required.",
+      "member": "Member. Required.",
+      "connectionName": "Saved connection name. Default: the active connection."
+    },
+    "returns": "`library`, `sourceFile`, `member`, `type`, `text`, `records`, `deletedRecords`, `dataSize`, `recordLength`, `ccsid`, `created`, `changed`, `sourceChanged`, `lastUsed`, `daysUsed`, `saved`, `restored` and `fileText`. Fields with no value are left out.",
+    "example": {
+      "ask": "How big is ORDERS and when was it last changed?",
+      "arguments": { "library": "MYLIB", "sourceFile": "QRPGLESRC", "member": "ORDERS" },
+      "result": "{\n  \"library\": \"MYLIB\", \"sourceFile\": \"QRPGLESRC\", \"member\": \"ORDERS\",\n  \"type\": \"SQLRPGLE\", \"text\": \"Order entry\",\n  \"records\": 1840, \"recordLength\": 112, \"ccsid\": 37,\n  \"sourceChanged\": \"2026-11-30 14:02:11.000000\"\n}"
+    },
+    "related": ["ibmi.qsys.members.read", "ibmi.objects.describe"]
+  },
+  "ibmi.compare.text": {
+    "summary": "Compare two texts (source members, IFS files or local files, in any mix) and return a unified diff.",
+    "details": "Each side is one of:\n\n- `{ \"type\": \"member\", \"library\", \"sourceFile\", \"member\" }`: read as source text only, so sequence numbers and source dates never show as changes; trailing blanks are always removed.\n- `{ \"type\": \"ifs\", \"path\" }`: an IFS stream file, which must be UTF-8 text.\n- `{ \"type\": \"local\", \"path\" }`: a file on this computer inside the allowed local roots, UTF-8 text.\n\nA member or IFS side may name its own `connectionName`, so the same member can be compared across two systems. The library or path policy is checked for each side. A missing final newline is not a difference.\n\nRead-only: allowed under every policy.",
+    "params": {
+      "left": "The first side: an object with `type` (`member`, `ifs` or `local`) and, by type, `library`, `sourceFile`, `member`, `path` and an optional `connectionName`. Required.",
+      "right": "The second side, same form as `left`. Required.",
+      "context": "Unchanged lines shown around each change, 0 to 1,000. Default 3.",
+      "ignoreTrailingWhitespace": "Ignore blanks and tabs at the end of lines. Default true.",
+      "ignoreCase": "Compare lines without regard to case. Default false.",
+      "maxBytes": "Refuse a side larger than this many bytes. Default 2,097,152 (2 MB), maximum 16,777,216.",
+      "maxDiffLines": "Cut the diff text after this many lines. Default 2,000, maximum 50,000. The counts always cover the whole diff.",
+      "connectionName": "Connection for member and IFS sides that do not name their own. Default: the active connection."
+    },
+    "returns": "`left` and `right` (each with `type`, `label`, `bytes`, `lines`, `sha256`), `identical`, `stats` (`hunks`, `added`, `removed`), `options`, `truncated` and `diff` (unified diff text, empty when identical).",
+    "example": {
+      "ask": "What is different between ORDERS in MYLIB and in APPLIB?",
+      "arguments": {
+        "left": { "type": "member", "library": "APPLIB", "sourceFile": "QRPGLESRC", "member": "ORDERS" },
+        "right": { "type": "member", "library": "MYLIB", "sourceFile": "QRPGLESRC", "member": "ORDERS" }
+      },
+      "result": "{\n  \"identical\": false,\n  \"stats\": { \"hunks\": 1, \"added\": 2, \"removed\": 1 },\n  \"truncated\": false,\n  \"diff\": \"--- APPLIB/QRPGLESRC(ORDERS)\\n+++ MYLIB/QRPGLESRC(ORDERS)\\n@@ -210,5 +210,6 @@\\n...\"\n}"
+    },
+    "related": ["ibmi.qsys.members.read", "ibmi.members.uploadChanged", "ibmi.qsys.members.copy"]
+  },
+  "ibmi.objects.copy": {
+    "summary": "Duplicate an object into another library or under a new name.",
+    "details": "Runs `CRTDUPOBJ OBJ(object) FROMLIB(library) OBJTYPE(objectType) TOLIB(toLibrary) NEWOBJ(newObject)`, adding `DATA(*YES)` or `DATA(*NO)` for a `*FILE`.\n\n- `toLibrary` defaults to the same library and `newObject` to the same name; at least one must differ.\n- Copying into an IBM system library is refused.\n- The command is checked against the command policy and both libraries against the library policy.\n\nApproval: refused in read-only mode and under the read-only policy; checked as `qsys.write` (asks the person under the default guarded policy). In host mode only the target library is checked against `trustedLibraries`.",
+    "params": {
+      "library": "Library of the object to copy. Required.",
+      "object": "Object name. Required.",
+      "objectType": "Object type, for example `*PGM` or `*FILE`. One of the types listed in the schema. Required.",
+      "toLibrary": "Target library. Default: `library`.",
+      "newObject": "Name of the copy. Default: `object`.",
+      "data": "For a `*FILE`: true copies the records too. Default false.",
+      "connectionName": "Saved connection name. Default: the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to approve. Ignored otherwise."
+    },
+    "returns": "JSON with `ok`, `code` and `command`; an error naming the command and the IBM i message when it fails.",
+    "example": {
+      "ask": "Copy the file CUSTMAST from APPLIB to MYLIB with its data.",
+      "arguments": { "library": "APPLIB", "object": "CUSTMAST", "objectType": "*FILE", "toLibrary": "MYLIB", "data": true },
+      "result": "{ \"ok\": true, \"code\": 0, \"command\": \"CRTDUPOBJ OBJ(CUSTMAST) FROMLIB(APPLIB) OBJTYPE(*FILE) TOLIB(MYLIB) NEWOBJ(CUSTMAST) DATA(*YES)\" }"
+    },
+    "related": ["ibmi.objects.move", "ibmi.libraries.copy", "ibmi.qsys.members.copy"]
+  },
+  "ibmi.objects.move": {
+    "summary": "Move an object to another library.",
+    "details": "Runs `MOVOBJ OBJ(library/object) OBJTYPE(objectType) TOLIB(toLibrary)`. Moving out of or into an IBM system library is refused. The command and both libraries are checked against the policy.\n\nApproval: refused in read-only mode and under the read-only policy. Checked as `objects.move` (`qsys.write` for the policy lists): under the default guarded policy the person is asked. In host approval mode it is in the default `alwaysConfirm` list, so the person is asked every time.",
+    "params": {
+      "library": "Library the object is in now. Required.",
+      "object": "Object name. Required.",
+      "objectType": "Object type, for example `*PGM`. Required.",
+      "toLibrary": "Library to move it to; must differ from `library`. Required.",
+      "connectionName": "Saved connection name. Default: the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to approve. Ignored otherwise."
+    },
+    "returns": "JSON with `ok`, `code` and `command`; an error with the IBM i message when it fails.",
+    "example": {
+      "ask": "Move program ORDTEST from MYLIB to APPTEST.",
+      "arguments": { "library": "MYLIB", "object": "ORDTEST", "objectType": "*PGM", "toLibrary": "APPTEST" }
+    },
+    "related": ["ibmi.objects.copy", "ibmi.objects.rename"]
+  },
+  "ibmi.objects.rename": {
+    "summary": "Rename an object in its library.",
+    "details": "Runs `RNMOBJ OBJ(library/object) OBJTYPE(objectType) NEWOBJ(newObject)`. Objects in IBM system libraries are refused. The command and library are checked against the policy.\n\nApproval: refused in read-only mode and under the read-only policy. Checked as `objects.rename` (`qsys.write` for the policy lists): under the default guarded policy the person is asked. In host approval mode it is in the default `alwaysConfirm` list, so the person is asked every time.",
+    "params": {
+      "library": "Library. Required.",
+      "object": "Current object name. Required.",
+      "objectType": "Object type, for example `*PGM`. Required.",
+      "newObject": "New name; must differ from `object`. Required.",
+      "connectionName": "Saved connection name. Default: the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to approve. Ignored otherwise."
+    },
+    "returns": "JSON with `ok`, `code` and `command`; an error with the IBM i message when it fails.",
+    "example": {
+      "ask": "Rename the program ORDTEST in MYLIB to ORDTEST2.",
+      "arguments": { "library": "MYLIB", "object": "ORDTEST", "objectType": "*PGM", "newObject": "ORDTEST2" }
+    },
+    "notes": ["Anything that calls the object by its old name will no longer find it."],
+    "related": ["ibmi.objects.whereUsed", "ibmi.objects.move"]
+  },
+  "ibmi.objects.delete": {
+    "summary": "Delete an object, or a whole library, with the delete command for its type.",
+    "details": "For an object it runs the matching command: `DLTPGM`, `DLTSRVPGM`, `DLTMOD`, `DLTF`, `DLTDTAARA`, `DLTDTAQ`, `DLTCMD` and so on, as `CMD KEYWORD(library/object)`. Objects in IBM system libraries (`QSYS*`, `QUSRSYS`, `SYSIBM` and similar, `#*`) are refused.\n\nTo delete a whole library, set `objectType` to `*LIB`, put the library in `library`, leave `object` out and set `confirmName` to the library name. It runs `DLTLIB` with a 10-minute time limit. Every name starting with `Q` or `#`, and the IBM system libraries, is refused.\n\nApproval: refused in read-only mode and under the read-only policy. Checked as `objects.delete`, or `qsys.deleteLibrary` for a library (`qsys.write` for the policy lists). Under the default guarded policy the person is asked; a library delete also asks on its own, every time, with no session allowance. Under the power-user profile a library delete needs `approve: true`. In host approval mode both are in the default `alwaysConfirm` list.",
+    "params": {
+      "library": "Library that holds the object, or the library to delete when `objectType` is `*LIB`. Required.",
+      "object": "Object name. Not used when `objectType` is `*LIB`.",
+      "objectType": "Object type, for example `*PGM` or `*FILE`, or `*LIB` to delete the library itself. Required.",
+      "confirmName": "Required for `*LIB`: the library name again, exactly.",
+      "connectionName": "Saved connection name. Default: the active connection.",
+      "approve": "With approvalMode `agent`: set true to approve. Under the power-user profile: needed to delete a library. Ignored otherwise."
+    },
+    "returns": "JSON with `ok`, `code` and `command`; an error with the IBM i message when it fails, or a message saying which confirmation is missing.",
+    "example": {
+      "ask": "Delete the program ORDTEST2 from MYLIB.",
+      "arguments": { "library": "MYLIB", "object": "ORDTEST2", "objectType": "*PGM" },
+      "result": "{ \"ok\": true, \"code\": 0, \"command\": \"DLTPGM PGM(MYLIB/ORDTEST2)\" }"
+    },
+    "notes": ["There is no undo. Check ibmi.objects.whereUsed before deleting something other programs use."],
+    "related": ["ibmi.objects.whereUsed", "ibmi.objects.describe", "ibmi.qsys.members.delete"]
+  },
+  "ibmi.objects.changeDescription": {
+    "summary": "Change an object's text description.",
+    "details": "Runs `CHGOBJD OBJ(library/object) OBJTYPE(objectType) TEXT('...')`. An empty text sets `*BLANK`. Objects in IBM system libraries are refused.\n\nApproval: refused in read-only mode and under the read-only policy; checked as `qsys.write` (asks the person under the default guarded policy).",
+    "params": {
+      "library": "Library. Required.",
+      "object": "Object name. Required.",
+      "objectType": "Object type, for example `*PGM`. Required.",
+      "text": "New description, up to 50 characters, no control characters. Empty sets `*BLANK`. Required.",
+      "connectionName": "Saved connection name. Default: the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to approve. Ignored otherwise."
+    },
+    "returns": "JSON with `ok`, `code` and `command`; an error with the IBM i message when it fails.",
+    "example": {
+      "ask": "Set the text of program ORDERS in MYLIB to 'Order entry'.",
+      "arguments": { "library": "MYLIB", "object": "ORDERS", "objectType": "*PGM", "text": "Order entry" }
+    },
+    "related": ["ibmi.objects.describe", "ibmi.qsys.members.changeText"]
+  },
+  "ibmi.objects.describe": {
+    "summary": "Describe an object: type, attribute, owner, size, text, dates and the source it was created from.",
+    "details": "Reads `QSYS2.OBJECT_STATISTICS` for the named object (up to 50 rows, one per type when `objectType` is `*ALL`). On releases that reject the object-name argument it filters the library listing by name instead.\n\nRead-only: allowed under every policy.",
+    "params": {
+      "library": "Library. Required.",
+      "object": "Object name. Required.",
+      "objectType": "Object type such as `*PGM` or `*FILE`. Default `*ALL`: every object with that name.",
+      "connectionName": "Saved connection name. Default: the active connection."
+    },
+    "returns": "`library`, `object`, `objectType` and `objects`: one entry per matching object with `name`, `type`, `attribute`, `text`, `owner`, `size`, `created`, `changed`, `lastUsed`, `daysUsed`, `saved`, `restored`, `source` (`library`, `file`, `member`, `changed`, when recorded), `journaled` and `attributes` (every non-empty column returned).",
+    "example": {
+      "ask": "Tell me about the program ORDERS in MYLIB. Where was it compiled from?",
+      "arguments": { "library": "MYLIB", "object": "ORDERS", "objectType": "*PGM" },
+      "result": "{\n  \"library\": \"MYLIB\", \"object\": \"ORDERS\", \"objectType\": \"*PGM\",\n  \"objects\": [ { \"name\": \"ORDERS\", \"type\": \"*PGM\", \"attribute\": \"RPGLE\", \"owner\": \"DEVUSER\", \"size\": 638976,\n    \"created\": \"2026-11-30 14:05:40.000000\",\n    \"source\": { \"library\": \"MYLIB\", \"file\": \"QRPGLESRC\", \"member\": \"ORDERS\" } } ]\n}"
+    },
+    "related": ["ibmi.programs.info", "ibmi.qsys.objects.list", "ibmi.objects.whereUsed"]
+  },
+  "ibmi.objects.whereUsed": {
+    "summary": "Program cross-reference: what a program uses, or which programs in a library use an object.",
+    "details": "Runs `DSPPGMREF ... OUTPUT(*OUTFILE)` into a uniquely named file in QTEMP and reads it in the same SQL job. Nothing outside QTEMP is created.\n\n- `direction: \"uses\"`: the objects `library/program` references (files, programs, data areas and so on).\n- `direction: \"usedBy\"`: runs `DSPPGMREF PGM(library/*ALL)` over every program, service program and module in `library` and keeps the references to `object`. `objectLibrary` also matches references made through `*LIBL`. A large library can take a while.\n\nThe cross-reference only knows what the compiler recorded: calls to a program named in a variable, and dynamic SQL, are not in it.\n\nRead-only: allowed under every policy.",
+    "params": {
+      "direction": "`uses` or `usedBy`. Required.",
+      "library": "For `uses`: the program's library. For `usedBy`: the library whose programs are scanned. Required.",
+      "program": "For `uses`: program, service program or module name.",
+      "programType": "For `uses`: `*ALL` (default), `*PGM`, `*SRVPGM`, `*MODULE`, `*SQLPKG` or `*QRYDFN`.",
+      "object": "For `usedBy`: name of the referenced object.",
+      "objectLibrary": "For `usedBy`: library of the referenced object. References through `*LIBL` also match.",
+      "objectType": "For `usedBy`: only references of this type, such as `*FILE` or `*PGM`.",
+      "limit": "Most references to return, 1 to 10,000. Default 1,000.",
+      "connectionName": "Saved connection name. Default: the active connection."
+    },
+    "returns": "`direction`, the target fields, `command`, `returned`, `hasMore` and `references` (each with `programLibrary`, `program`, `programType`, `objectLibrary`, `object`, `objectType`, `fileUsage` such as `input`/`update`, `recordFormat`). For `usedBy` also `programs`: the distinct programs that reference the object.",
+    "example": {
+      "ask": "Which programs in APPLIB use the file CUSTMAST?",
+      "arguments": { "direction": "usedBy", "library": "APPLIB", "object": "CUSTMAST", "objectType": "*FILE" },
+      "result": "{\n  \"direction\": \"usedBy\", \"library\": \"APPLIB\", \"object\": \"CUSTMAST\",\n  \"returned\": 2, \"hasMore\": false,\n  \"programs\": [ { \"library\": \"APPLIB\", \"program\": \"ORDERS\", \"programType\": \"*PGM\" }, { \"library\": \"APPLIB\", \"program\": \"CUSTUPD\", \"programType\": \"*PGM\" } ]\n}"
+    },
+    "related": ["ibmi.programs.info", "ibmi.source.inspect", "ibmi.objects.delete"]
+  },
+  "ibmi.libraries.copy": {
+    "summary": "Copy a whole library to a new or existing library.",
+    "details": "Runs `CPYLIB FROMLIB(fromLibrary) TOLIB(toLibrary) CRTLIB(*YES|*NO) DATA(*YES|*NO)` and waits for it to finish (default 10 minutes).\n\n- Copying into any name starting with `Q` or `#`, or an IBM system library, is refused.\n- Both libraries are checked against the library policy and the command against the command policy.\n\nApproval: refused in read-only mode and under the read-only policy; checked as `qsys.write` (asks the person under the default guarded policy). In host mode only `toLibrary` is checked against `trustedLibraries`.",
+    "params": {
+      "fromLibrary": "Library to copy. Required.",
+      "toLibrary": "Library to copy into; must differ from `fromLibrary`. Required.",
+      "createLibrary": "true (default): create `toLibrary` (`CRTLIB(*YES)`). false: copy into an existing library (`CRTLIB(*NO)`).",
+      "data": "true (default): copy file data (`DATA(*YES)`). false: copy the objects only.",
+      "timeoutMs": "How long to wait for CPYLIB, 1,000 to 3,600,000 ms. Default 600,000 (10 minutes).",
+      "connectionName": "Saved connection name. Default: the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to approve. Ignored otherwise."
+    },
+    "returns": "JSON with `ok`, `code` and `command`; an error with the IBM i message when it fails.",
+    "example": {
+      "ask": "Make a copy of APPLIB called APPTEST, with the data.",
+      "arguments": { "fromLibrary": "APPLIB", "toLibrary": "APPTEST" },
+      "result": "{ \"ok\": true, \"code\": 0, \"command\": \"CPYLIB FROMLIB(APPLIB) TOLIB(APPTEST) CRTLIB(*YES) DATA(*YES)\" }"
+    },
+    "related": ["ibmi.objects.copy", "ibmi.qsys.libraries.create"]
+  },
+  "ibmi.programs.info": {
+    "summary": "Describe a program or service program: its attributes, bound modules, bound service programs and exports.",
+    "details": "Reads `QSYS2.PROGRAM_INFO` (program type, attribute, owner, activation group, adopted authority, state, target release, source location), plus:\n\n- bound modules from `QSYS2.BOUND_MODULE_INFO`, each with its source member or stream file;\n- bound service programs from `QSYS2.BOUND_SRVPGM_INFO`, with signatures;\n- exports and imports from `QSYS2.PROGRAM_EXPORT_IMPORT_INFO`. For a service program it also builds binder source (`STRPGMEXP PGMLVL(*CURRENT) SIGNATURE(*GEN)` with one `EXPORT` per exported symbol).\n\nA service that is missing on the system is reported in `warnings` and the rest is still returned.\n\nRead-only: allowed under every policy.",
+    "params": {
+      "library": "Library. Required.",
+      "program": "Program or service program name. Required.",
+      "objectType": "`*PGM` or `*SRVPGM`. Needed only when both exist with that name.",
+      "includeModules": "Include bound modules. Default true.",
+      "includeServicePrograms": "Include bound service programs. Default true.",
+      "includeExports": "Include exports, imports and binder source. Default true.",
+      "limit": "Most rows per list, 1 to 5,000. Default 500.",
+      "connectionName": "Saved connection name. Default: the active connection."
+    },
+    "returns": "`library`, `program`, `objectType`, `programType`, `attribute`, `text`, `owner`, `activationGroup`, `useAdoptedAuthority`, `targetRelease`, `source`, `entryModule`, `counts`, `attributes`, and when asked `modules`, `servicePrograms`, `exports`, `imports`, `binderSource` and `warnings`.",
+    "example": {
+      "ask": "What modules and service programs is ORDERS built from?",
+      "arguments": { "library": "MYLIB", "program": "ORDERS", "includeExports": false },
+      "result": "{\n  \"library\": \"MYLIB\", \"program\": \"ORDERS\", \"objectType\": \"*PGM\", \"programType\": \"ILE\",\n  \"activationGroup\": \"*NEW\",\n  \"modules\": [ { \"library\": \"MYLIB\", \"name\": \"ORDERS\", \"attribute\": \"SQLRPGLE\", \"source\": { \"library\": \"MYLIB\", \"file\": \"QRPGLESRC\", \"member\": \"ORDERS\" } } ],\n  \"servicePrograms\": [ { \"library\": \"APPLIB\", \"name\": \"UTILSRV\" } ]\n}"
+    },
+    "notes": ["Check the binder source's export order against DSPSRVPGM DETAIL(*SIGNATURE) before binding with it."],
+    "related": ["ibmi.objects.describe", "ibmi.objects.whereUsed", "ibmi.source.locateStatement"]
+  },
+  "ibmi.tables.describe": {
+    "summary": "Describe a table, view or physical file: columns, constraints and SQL indexes.",
+    "details": "Finds the table in `QSYS2.SYSTABLES` by system or SQL name, then reads columns from `QSYS2.SYSCOLUMNS`, constraints with their key columns from `QSYS2.SYSCST`/`SYSKEYCST`, and SQL indexes with their keys from `QSYS2.SYSINDEXES`/`SYSKEYS`. Keys of DDS keyed physical and logical files are not included.\n\nRead-only: allowed under every policy.",
+    "params": {
+      "library": "Library (system name) or SQL schema. Required.",
+      "table": "System name or SQL name of the table, view or file. Required.",
+      "includeKeys": "Include constraints and their key columns. Default true.",
+      "includeIndexes": "Include SQL indexes over the table. Default true.",
+      "limit": "Most rows per list, 1 to 8,000. Default 1,000.",
+      "connectionName": "Saved connection name. Default: the active connection."
+    },
+    "returns": "`schema`, `name`, `systemSchema`, `systemName`, `tableType`, `fileType`, `text`, `rowLength`, `columnCount`, `columns` (each with `name`, `systemName`, `position`, `type` such as `DECIMAL(9, 2)`, `nullable`, `default`, `identity`, `ccsid`, `text`, `heading`), `constraints`, `indexes` and `warnings`.",
+    "example": {
+      "ask": "What columns does CUSTMAST in APPLIB have?",
+      "arguments": { "library": "APPLIB", "table": "CUSTMAST", "includeIndexes": false },
+      "result": "{\n  \"schema\": \"APPLIB\", \"name\": \"CUSTMAST\", \"tableType\": \"P\",\n  \"columns\": [ { \"name\": \"CUSTNO\", \"position\": 1, \"type\": \"DECIMAL(7, 0)\", \"nullable\": false, \"text\": \"Customer number\" } ],\n  \"constraints\": [ { \"name\": \"CUSTMAST_PK\", \"type\": \"PRIMARY KEY\", \"columns\": [\"CUSTNO\"] } ]\n}"
+    },
+    "related": ["ibmi.routines.describe", "ibmi.objects.whereUsed"]
+  },
+  "ibmi.routines.describe": {
+    "summary": "Describe SQL procedures and functions, with their parameters and a readable signature for each overload.",
+    "details": "Reads `QSYS2.SYSROUTINES` (matching the routine name or specific name) and `QSYS2.SYSPARMS`. Each overload gets a `signature` line such as `APPLIB.GET_ORDER(IN ORDNO DECIMAL(9, 0))`.\n\nRead-only: allowed under every policy.",
+    "params": {
+      "library": "Routine schema. Required.",
+      "routine": "Routine name or specific name. Required.",
+      "routineType": "`PROCEDURE` or `FUNCTION`. Default: both.",
+      "includeDefinition": "Include the routine body text for SQL routines. Default false. Capped at 64 KB.",
+      "limit": "Most routines (overloads) to return, 1 to 500. Default 50.",
+      "connectionName": "Saved connection name. Default: the active connection."
+    },
+    "returns": "`library`, `routine` and `routines`: each with `schema`, `name`, `specificName`, `type`, `signature`, `body`, `language`, `externalName`, `parameterStyle`, `deterministic`, `sqlDataAccess`, `resultSets`, `created`, `parameters`, `returns` and, when asked, `definition`.",
+    "example": {
+      "ask": "What parameters does the procedure GET_ORDER in APPLIB take?",
+      "arguments": { "library": "APPLIB", "routine": "GET_ORDER", "routineType": "PROCEDURE" },
+      "result": "{\n  \"routines\": [ { \"schema\": \"APPLIB\", \"name\": \"GET_ORDER\", \"type\": \"PROCEDURE\",\n    \"signature\": \"APPLIB.GET_ORDER(IN ORDNO DECIMAL(9, 0))\",\n    \"language\": \"SQL\", \"resultSets\": 1 } ]\n}"
+    },
+    "related": ["ibmi.tables.describe", "ibmi.programs.info"]
+  },
+  "ibmi.compile.listing": {
+    "summary": "Read the most recent compile listing for an object from the spool.",
+    "details": "Looks in `QSYS2.OUTPUT_QUEUE_ENTRIES_BASIC` (or `OUTPUT_QUEUE_ENTRIES` when that view is missing) for the newest spooled file owned by the user and named after the object. If there is none it takes the newest `QSYSPRT`, then the newest `QPJOBLOG`. With `since`, only spooled files created at or after that time count. The lines are then read from the spooled file.\n\nRead-only: allowed under every policy.",
+    "params": {
+      "connectionName": "Saved connection name. Default: the active connection.",
+      "objectName": "The object the compile created (program, module, file); the listing is usually named after it. Required.",
+      "userName": "Owner of the spooled file. Default: the connection's user.",
+      "since": "Only listings created at or after this IBM i timestamp, `YYYY-MM-DD-HH.MM.SS` with optional fraction.",
+      "maxLines": "Most listing lines to return, 1 to 20,000. Default 2,000."
+    },
+    "returns": "`found`, and when found `jobName`, `spooledFileName`, `spooledFileNumber`, `createdAt`, `lines` (the listing text, one string per line) and `truncated`. When the spool cannot be queried the result is an error with the reason.",
+    "example": {
+      "ask": "Show me the compile listing for ORDERS.",
+      "arguments": { "objectName": "ORDERS", "maxLines": 500 },
+      "result": "{\n  \"found\": true,\n  \"jobName\": \"123456/DEVUSER/QZDASOINIT\",\n  \"spooledFileName\": \"ORDERS\",\n  \"spooledFileNumber\": 3,\n  \"createdAt\": \"2026-12-11 09:21:03.000000\",\n  \"lines\": [\"5770WDS V7R5M0  ...  ILE RPG  MYLIB/ORDERS\", \"...\"],\n  \"truncated\": true\n}"
+    },
+    "notes": ["Without since, an older listing of the same name can be returned; pass the time the compile started to be sure."],
+    "related": ["ibmi.diagnostics.parseEvfevent", "ibmi.source.locateStatement", "ibmi.actions.run"]
+  },
+  "ibmi.diagnostics.parseEvfevent": {
+    "summary": "Turn the text of a compiler events file (EVFEVENT) into a list of errors with file, line, column, severity and message id.",
+    "details": "Parses the records compilers write with `OPTION(*EVENTF)`: TIMESTAMP, PROCESSOR, FILEID, FILEEND, EXPANSION and ERROR. Errors are grouped by the source file they belong to; a file name such as `MYLIB/QRPGLESRC(ORDERS)` is split into library, source file and member.\n\nFor SQL RPG and other precompiled source, the compiler reports errors against a temporary file such as `QTEMP/QSQLTEMP1`. Those are mapped back to the line of the original member through the precompiler's EXPANSION records; `mappedFrom` keeps the temporary location. Duplicate errors are removed.\n\nSeverity: `I` is INFO, `W` is WARN, and `E`, `S`, `T`, `U`, `C` are ERROR.\n\nIt works on the text you pass in, makes no connection and needs no approval.",
+    "params": {
+      "content": "The EVFEVENT records as text, one record per line. Required."
+    },
+    "returns": "`timestamp`, `processors` (number of compiler passes), `files` (each with `file`, `library`, `sourceFile`, `member` or `path`, `errors` sorted by line, and `counts` of errors, warnings and infos), `diagnostics` (every error in one list, each with `file`, `line`, `column`, `endLine`, `endColumn`, `statementLine`, `msgid`, `severity`, `severityLevel`, `text`), `summary` (`total`, `errors`, `warnings`, `infos`, `highestSeverity`) and `unparsedLines`.",
+    "example": {
+      "ask": "Parse these EVFEVENT records and tell me what is wrong.",
+      "arguments": { "content": "TIMESTAMP  0 20261211092103\nPROCESSOR  0 000 1\nFILEID     0 001 000000 023 MYLIB/QRPGLESRC(ORDERS) 20261211092045 0\nERROR      0 001 1 000212 000212 007 000212 015 RNF7030 S 30 048 The name or indicator CREDITLIMT is not defined.\nFILEEND    0 001 001843" },
+      "result": "{\n  \"files\": [ { \"file\": \"MYLIB/QRPGLESRC(ORDERS)\", \"library\": \"MYLIB\", \"sourceFile\": \"QRPGLESRC\", \"member\": \"ORDERS\",\n    \"errors\": [ { \"line\": 212, \"column\": 7, \"msgid\": \"RNF7030\", \"severity\": \"ERROR\", \"severityLevel\": 30,\n      \"text\": \"The name or indicator CREDITLIMT is not defined.\" } ],\n    \"counts\": { \"errors\": 1, \"warnings\": 0, \"infos\": 0 } } ],\n  \"summary\": { \"total\": 1, \"errors\": 1, \"warnings\": 0, \"infos\": 0, \"highestSeverity\": 30 }\n}"
+    },
+    "notes": ["ibmi.actions.run already reads and parses EVFEVENT when its command uses OPTION(*EVENTF); use this tool for records you got another way."],
+    "related": ["ibmi.compile.listing", "ibmi.actions.run", "ibmi.qsys.members.read"]
+  }
+}

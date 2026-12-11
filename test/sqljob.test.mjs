@@ -319,6 +319,41 @@ test("sql.execute reports the job's update count as affectedRows", async () => {
   assert.equal(response.structuredContent.data.affectedRows, 7);
 });
 
+test("single: a statement with semicolons of its own is sent whole", async () => {
+  const proc = "CREATE OR REPLACE PROCEDURE DEVLIB.TRY (IN N INT)\nBEGIN\n  DECLARE X INT DEFAULT 0;\n  SET X = N + 1; -- one more\n  DELETE FROM QTEMP.T WHERE A = X;\nEND";
+  const job = fakeJob();
+  const { client } = connectedClient({}, async () => job);
+
+  await client.runSQL(`-- a procedure\n${proc};\n`, { single: true });
+  assert.deepEqual(job.statements.map(s => s.sql), [proc], "one statement, its own last semicolon left off");
+
+  job.statements.length = 0;
+  await client.runSQL(proc);
+  assert.equal(job.statements.length, 4, "without single it is cut at each semicolon, as before");
+
+  job.statements.length = 0;
+  await client.runSQL("CALL QSYS2.QCMDEXC('ADDLIBLE LIB(DEVLIB)');", { single: true });
+  assert.deepEqual(job.statements.map(s => [s.sql, s.parameters]), [["CALL QSYS2.QCMDEXC(?)", ["ADDLIBLE LIB(DEVLIB)"]]], "a CL command still runs where its library list lasts");
+
+  job.statements.length = 0;
+  assert.deepEqual(await client.runSQL(" ; -- nothing\n", { single: true }), []);
+  assert.equal(job.statements.length, 0);
+});
+
+test("sql.execute passes single through to the connection, and only when asked", async () => {
+  const seen = [];
+  const conn = {
+    currentConnectionName: "DEV",
+    getConfig: () => ({ readOnlyMode: false }),
+    async runSQL(sql, options) { seen.push(options.single); return []; }
+  };
+  const ctx = { store: {}, activeName: "DEV", ensureActive: async () => conn, getPolicy: () => ({ profile: "power-user" }) };
+  await handleTool(ctx, "ibmi.sql.execute", { sql: "create procedure p() begin declare x int; end", single: true });
+  await handleTool(ctx, "ibmi.sql.execute", { sql: "delete from t where a = 1" });
+  await handleTool(ctx, "ibmi.sql.execute", { sql: "delete from t where a = 1", single: "yes" });
+  assert.deepEqual(seen, [true, undefined, undefined]);
+});
+
 test("disconnect closes the persistent job", async () => {
   const job = fakeJob();
   const { client } = connectedClient({}, async () => job);

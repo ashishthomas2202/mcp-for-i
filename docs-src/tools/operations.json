@@ -1,0 +1,624 @@
+{
+  "ibmi.jobs.list": {
+    "summary": "List jobs on the system, active ones first, with optional filters for subsystem, user and status.",
+    "details": "Reads `QSYS2.ACTIVE_JOB_INFO` for active jobs, then adds rows from `QSYS2.JOB_INFO` that were not already listed, so a job on a job queue or one that has ended with output can appear too; its `status` says which. Each query reads at most five times `limit` rows (up to 5000) before the list is cut to `limit`.\n\nFilters are applied on the system: `subsystem` and `userName` must match exactly (case does not matter), `status` matches anywhere in the status text.\n\nOnly reads. Allowed under every policy, including read-only.",
+    "params": {
+      "subsystem": "Only jobs in this subsystem, for example QBATCH. Exact name.",
+      "userName": "Only jobs of this user. For active jobs this is the user the job runs under (AUTHORIZATION_NAME); for the other rows it is the job user.",
+      "status": "Only jobs whose status contains this text, for example MSGW or RUN.",
+      "limit": "How many jobs at most. Default 200, from 1 to 5000.",
+      "connectionName": "The saved connection to use. Left out, the active connection."
+    },
+    "returns": "An array of jobs, each with `jobName` (number/user/name), `subsystem`, `status`, `function`, `userName`, `type` and `cpuSeconds` (null where the system gives no value).",
+    "example": {
+      "ask": "Which jobs are running in QBATCH right now?",
+      "arguments": { "subsystem": "QBATCH", "connectionName": "DEV400" },
+      "result": "[\n  { \"source\": \"job\", \"jobName\": \"412877/DEVUSER/NIGHTLY\", \"subsystem\": \"QBATCH\", \"status\": \"RUN\", \"function\": \"PGM-ORDERS\", \"userName\": \"DEVUSER\", \"type\": \"BCH\", \"cpuSeconds\": 1840 }\n]"
+    },
+    "notes": [
+      "To see jobs on a job queue or ended jobs on purpose, with how each ended, use ibmi.jobs.find.",
+      "To see only jobs waiting on a message, ibmi.jobs.waiting is narrower and reads the message too."
+    ],
+    "related": ["ibmi.jobs.find", "ibmi.jobs.waiting", "ibmi.subsystems.status"]
+  },
+
+  "ibmi.jobs.find": {
+    "summary": "Find jobs in any state (active, on a job queue, or ended with output still on the system), newest first, with how each ended.",
+    "details": "Reads `QSYS2.JOB_INFO` with the state and user given, newest job first. For the active jobs among them it makes one more look in `QSYS2.ACTIVE_JOB_INFO` to add what each is doing now (`activeStatus`, such as `RUN` or `MSGW`, and `function`). That extra look is skipped when `userName` is `*ALL`.\n\nLeft to itself it lists the connection user's own jobs. To look across all users you must give a job `name` (it may end in `*`).\n\nOnly reads. Allowed under every policy, including read-only.",
+    "params": {
+      "userName": "Whose jobs. Left out, the connection's user. `*ALL` looks across all users and then needs `name`.",
+      "name": "Job name, or the start of one ending in `*` (NIGHT*).",
+      "state": "`*ALL` (default), `*ACTIVE`, `*JOBQ` (waiting on a job queue) or `*OUTQ` (ended, output still on the system).",
+      "sinceHours": "Only jobs that entered the system in the last so many hours. From 1 to 2160 (90 days).",
+      "limit": "How many jobs at most. Default 100, from 1 to 1000.",
+      "connectionName": "The saved connection to use. Left out, the active connection."
+    },
+    "returns": "`user`, `state`, `jobs` and `truncated` (true when there were more). Each job has `jobName` and `state`, and where the system knows them `type`, `subsystem`, `entered`, `started`, `ended`, `completion` (NORMAL or ABNORMAL), `endReason`, `jobQueue`, `submittedBy`, `jobLogPending`, and for an active job `activeStatus` and `function`. `warnings` appears when the activity look failed.",
+    "example": {
+      "ask": "Did my NIGHTLY job run last night, and how did it end?",
+      "arguments": { "name": "NIGHTLY", "sinceHours": 24, "connectionName": "DEV400" },
+      "result": "{\n  \"user\": \"DEVUSER\", \"state\": \"*ALL\", \"truncated\": false,\n  \"jobs\": [\n    { \"jobName\": \"412877/DEVUSER/NIGHTLY\", \"state\": \"OUTQ\", \"type\": \"BATCH\", \"subsystem\": \"QBATCH\",\n      \"entered\": \"2026-12-10 23:00:02\", \"ended\": \"2026-12-10 23:04:51\",\n      \"completion\": \"ABNORMAL\", \"endReason\": \"JOB ENDED DUE TO AN ESCAPE MESSAGE\", \"submittedBy\": \"412870/DEVUSER/QZDASOINIT\" }\n  ]\n}"
+    },
+    "notes": [
+      "A job you do not own needs *JOBCTL or similar authority to be seen; without it the job simply does not appear."
+    ],
+    "related": ["ibmi.jobs.diagnose", "ibmi.jobs.log", "ibmi.jobs.list"]
+  },
+
+  "ibmi.jobs.waiting": {
+    "summary": "List the jobs working for the connection's user that are waiting on a message (status MSGW), with the message when it can be read.",
+    "details": "Reads `QSYS2.ACTIVE_JOB_INFO` for jobs in `MSGW` whose current user is the connection's user. That includes database server jobs (such as `QZDASOINIT` running under `QUSER`) that work on this user's behalf. Interactive sessions are left out.\n\nFor the first three jobs found it looks up the question: in the job's log, and on the message queues `QSYSOPR` and the user's own. A log or queue the user may not read is skipped.\n\nIt also says which of the jobs were submitted from this server (`submittedHere`), through `ibmi.jobs.runTest` or an `SBMJOB` with `ibmi.cl.run`. Those are remembered until the connection is disconnected or its session terminated.\n\nOnly reads. Allowed under every policy, including read-only. It never replies to a message.",
+    "params": {
+      "limit": "How many waiting jobs at most. Default 20, from 1 to 100.",
+      "connectionName": "The saved connection to use. Left out, the active connection."
+    },
+    "returns": "`available` (false on a system without the job services, with `reason`), `user`, `count`, `jobs` (each with `jobName`, `type`, `subsystem`, `function`, `submittedHere` and `message` with `id` and `text` when found), `submittedHere` (every job remembered as submitted from here) and a `note` when any job waits.",
+    "example": {
+      "ask": "Is anything of mine stuck waiting on a message?",
+      "arguments": { "connectionName": "DEV400" },
+      "result": "{\n  \"available\": true, \"user\": \"DEVUSER\", \"count\": 1,\n  \"jobs\": [ { \"jobName\": \"412901/DEVUSER/ORDTST\", \"type\": \"BCH\", \"subsystem\": \"QBATCH\", \"function\": \"PGM-ORDERS\",\n    \"submittedHere\": false, \"message\": { \"id\": \"RNQ0121\", \"text\": \"Array index not valid (C G D F).\" } } ],\n  \"submittedHere\": [],\n  \"note\": \"A job working for this user is waiting on a message: 412901/DEVUSER/ORDTST. ...\"\n}"
+    },
+    "notes": [
+      "The note tells the agent not to reply to the message and not to end a job that was not submitted here: tell the person instead."
+    ],
+    "related": ["ibmi.jobs.diagnose", "ibmi.jobs.stack", "ibmi.msgq.reply", "ibmi.jobs.end"]
+  },
+
+  "ibmi.jobs.log": {
+    "summary": "Read the job log of any job, every message with its type, severity, time, second-level text and the programs it was sent from and to.",
+    "details": "Reads `QSYS2.JOBLOG_INFO` for the job (source `live`). When that gives nothing for another job, the job has usually ended: the newest `QPJOBLOG` spooled file of the job is read instead (up to 60,000 lines), parsed and returned in the same shape (source `spooled`).\n\nFilters (`types`, `minSeverity`, `messageId`, `contains`, `after`) are applied before `limit`. To follow a running job, pass the `lastPosition` of one answer as `after` in the next.\n\nOnly reads. Allowed under every policy, including read-only. Reading another user's job log needs what the system asks for it, such as *JOBCTL or being that user.",
+    "params": {
+      "jobName": "The job as number/user/name (123456/DEVUSER/NIGHTLY). Left out or `*`: the connection's own job.",
+      "after": "Only messages after this position: the `lastPosition` of an earlier answer.",
+      "types": "Only these message types: COMMAND, COMPLETION, DIAGNOSTIC, ESCAPE, INFORMATIONAL, INQUIRY, NOTIFY, REPLY, REQUEST, SCOPE, SENDER.",
+      "minSeverity": "Only messages of this severity or more, 0 to 99. 30 and up are the serious ones.",
+      "messageId": "Only this message id, or ids that start alike (CPF*).",
+      "contains": "Only messages whose text or second-level text holds this, case ignored. The first 200 characters are used.",
+      "order": "`oldest` first (default) or `newest` first.",
+      "limit": "How many messages at most. Default 200, up to 5000.",
+      "includeHelp": "Include the second-level text (cause and recovery) with each message. Default true; false makes a long log much smaller.",
+      "connectionName": "The saved connection to use. Left out, the active connection."
+    },
+    "returns": "`jobName`, `source` (`live` or `spooled`), `messages` (each with `position`, `id`, `type`, `severity`, `time`, `text`, `help`, `from` and `to` with library, program, module, procedure and statement), `total`, `truncated`, `lastPosition`, and for a printed log `spooledFile` and `notes`.",
+    "example": {
+      "ask": "Show me the escape and diagnostic messages in job 412877/DEVUSER/NIGHTLY.",
+      "arguments": { "jobName": "412877/DEVUSER/NIGHTLY", "types": ["ESCAPE", "DIAGNOSTIC"], "includeHelp": false, "connectionName": "DEV400" },
+      "result": "{\n  \"jobName\": \"412877/DEVUSER/NIGHTLY\", \"source\": \"spooled\", \"total\": 2, \"truncated\": false,\n  \"messages\": [\n    { \"position\": 41, \"id\": \"RNX1216\", \"type\": \"DIAGNOSTIC\", \"severity\": 40, \"text\": \"Error message CPF4131 appeared during OPEN for file ORDHDR.\",\n      \"from\": { \"library\": \"QSYS\", \"program\": \"QRNXIO\" }, \"to\": { \"library\": \"APPLIB\", \"program\": \"ORDERS\", \"statement\": \"1200\" } }\n  ],\n  \"spooledFile\": { \"name\": \"QPJOBLOG\", \"number\": 3 }\n}"
+    },
+    "notes": [
+      "To find out why a job failed, call ibmi.jobs.diagnose first: it reads the log for you.",
+      "A job that ended without printing its log (LOG(*NOLIST) or a job log server that has not got to it yet) has nothing to read: the answer says so in notes."
+    ],
+    "related": ["ibmi.jobs.diagnose", "ibmi.jobs.find", "ibmi.spool.read"]
+  },
+
+  "ibmi.jobs.diagnose": {
+    "summary": "Find out why a job failed or is stuck in one call: verdict, the message that ended it or that it waits on, what led to it, and where in your own source.",
+    "details": "Reads the last 3000 messages of the job's log (live, or from its printed `QPJOBLOG` when the job has ended) and works through them the way a person would:\n\n- The end code from `CPF1164`, when the log has one.\n- A question (INQUIRY) with no reply after it: the job is `waiting` on it.\n- Otherwise the last escape message, or a question that was answered with a cancel reply (C, D, S or F): the `failure`.\n- The run of serious messages that led to it (`chain`, oldest first) and the first serious one of the run (`rootCause`).\n- The nearest program that is not in a system library (`Q*`, `SYSIBM`, `SYSIBMADM`, `SYSPROC`, `SYSTOOLS`): the `suspect`.\n- With `locate` left on, the source member and line of that statement (as `ibmi.source.locateStatement` gives it).\n- For a job that is still active with a failure or a question, its call stack (your own programs when there are any, up to 25 entries).\n\nIt also reads the job's details from `QSYS2.JOB_INFO`; a job that ended `ABNORMAL` is always given the verdict `failed` unless it is waiting.\n\nOnly reads. Allowed under every policy, including read-only.",
+    "params": {
+      "jobName": "The job as number/user/name (123456/DEVUSER/NIGHTLY). Left out or `*`: the connection's own job.",
+      "locate": "Look up the source line of the failing statement. Default true; false skips it.",
+      "connectionName": "The saved connection to use. Left out, the active connection."
+    },
+    "returns": "`verdict` (failed, waiting, warnings or clean) and `summary` (one sentence), `source`, `job` (state, type, subsystem, times, completion, endReason, submittedBy, jobDescription), `ended`, `counts`, `waitingOn` or `failure`, `rootCause`, `chain`, `suspect` (library, program, module, procedure, statement, role), `location` (source and line with `confidence`), `stack` and `notes`.",
+    "example": {
+      "ask": "Why did 412877/DEVUSER/NIGHTLY fail?",
+      "arguments": { "jobName": "412877/DEVUSER/NIGHTLY", "connectionName": "DEV400" },
+      "result": "{\n  \"verdict\": \"failed\",\n  \"summary\": \"RNX1216: Error message CPF4131 appeared during OPEN for file ORDHDR. In APPLIB/ORDERS statement 1200.\",\n  \"ended\": { \"endCode\": 30, \"meaning\": \"The job ended abnormally.\" },\n  \"suspect\": { \"library\": \"APPLIB\", \"program\": \"ORDERS\", \"statement\": \"1200\", \"role\": \"received\", \"messageId\": \"RNX1216\" },\n  \"location\": { \"source\": { \"library\": \"MYLIB\", \"file\": \"QRPGLESRC\", \"member\": \"ORDERS\" }, \"line\": 57, \"confidence\": \"probable\" }\n}"
+    },
+    "notes": [
+      "confidence is `exact` only for CL; for RPG and COBOL the line is right when the module was compiled with OPTION(*SRCSTMT).",
+      "An escape message in a job that ended normally gives the verdict `warnings`: the program handled it."
+    ],
+    "related": ["ibmi.jobs.log", "ibmi.jobs.stack", "ibmi.source.locateStatement", "ibmi.jobs.find"]
+  },
+
+  "ibmi.jobs.stack": {
+    "summary": "Show the call stack of a job, newest call first, marking which entries are your own code.",
+    "details": "Reads `QSYS2.STACK_INFO` for the job. Each entry gives the program, module, procedure (or the PASE procedure, or Java class and method) and statement. `own` is true for a program in a library that is not one of the system's (`Q*`, `SYSIBM`, `SYSIBMADM`, `SYSPROC`, `SYSTOOLS`).\n\nFor a job waiting on a message or looping, this says where it is. The job must be active.\n\nOnly reads. Allowed under every policy, including read-only.",
+    "params": {
+      "jobName": "The job as number/user/name (123456/DEVUSER/NIGHTLY). Left out or `*`: the connection's own job.",
+      "ownOnly": "Leave out the system's own programs. Default false.",
+      "allThreads": "Every thread of the job, not only the first. Default false; when true each entry carries its `thread`.",
+      "limit": "How many entries at most. Default 200, from 1 to 2000.",
+      "connectionName": "The saved connection to use. Left out, the active connection."
+    },
+    "returns": "`jobName`, `entries` (each with `position`, `kind`, `library`, `program`, `module`, `procedure`, `statement`, `activationGroup`, `own`, and `thread` with allThreads) and `truncated`.",
+    "example": {
+      "ask": "Where is job 412901/DEVUSER/ORDTST stuck?",
+      "arguments": { "jobName": "412901/DEVUSER/ORDTST", "ownOnly": true, "connectionName": "DEV400" },
+      "result": "{\n  \"jobName\": \"412901/DEVUSER/ORDTST\", \"truncated\": false,\n  \"entries\": [ { \"position\": 9, \"kind\": \"ILE\", \"library\": \"APPLIB\", \"program\": \"ORDERS\", \"module\": \"ORDERS\",\n    \"procedure\": \"CALCTOTAL\", \"statement\": \"4400\", \"activationGroup\": \"QILE\", \"own\": true } ]\n}"
+    },
+    "related": ["ibmi.jobs.diagnose", "ibmi.source.locateStatement", "ibmi.jobs.waiting"]
+  },
+
+  "ibmi.jobs.hold": {
+    "summary": "Hold a job with HLDJOB.",
+    "details": "Runs `HLDJOB JOB(<jobName>) HOLD(*NO)`, or `HOLD(*JOBQ)` when `holdOnJobQueue` is true, through `QSYS2.QCMDEXC` in the connection's job, with a 45-second limit.\n\nApproval: under the default guarded policy this is the operation `qsys.write`. In `prompt` mode (the default) the person is asked first; in `agent` mode the call needs `approve: true`; in `host` mode it is routine and runs without a prompt. Under the `power-user` profile nobody is asked.\n\nRefused when the connection is read-only (`readOnlyMode`) or its policy profile is `read-only`.",
+    "params": {
+      "jobName": "The job as number/user/name (123456/DEVUSER/NIGHTLY). Required.",
+      "holdOnJobQueue": "true sends HOLD(*JOBQ), false (default) HOLD(*NO).",
+      "connectionName": "The saved connection to use. Left out, the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to confirm. Ignored in `prompt` and `host` mode."
+    },
+    "returns": "On success `ok: true`, the `command` that ran and its output. On failure a tool error that names the command and the system's message.",
+    "example": {
+      "ask": "Hold job 412877/DEVUSER/NIGHTLY.",
+      "arguments": { "jobName": "412877/DEVUSER/NIGHTLY", "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"command\": \"HLDJOB JOB(412877/DEVUSER/NIGHTLY) HOLD(*NO)\", \"code\": 0 }"
+    },
+    "notes": [
+      "The HLDJOB command does not document a HOLD keyword on the releases we know of; if the call fails with a keyword error, run HLDJOB yourself with ibmi.cl.run."
+    ],
+    "related": ["ibmi.jobs.release", "ibmi.jobs.end", "ibmi.jobs.find"]
+  },
+
+  "ibmi.jobs.release": {
+    "summary": "Release a held job with RLSJOB.",
+    "details": "Runs `RLSJOB JOB(<jobName>)` through `QSYS2.QCMDEXC` in the connection's job, with a 45-second limit.\n\nApproval: under the default guarded policy this is the operation `qsys.write`. In `prompt` mode (the default) the person is asked first; in `agent` mode the call needs `approve: true`; in `host` mode it is routine. Under the `power-user` profile nobody is asked.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
+    "params": {
+      "jobName": "The job as number/user/name (123456/DEVUSER/NIGHTLY). Required.",
+      "connectionName": "The saved connection to use. Left out, the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to confirm. Ignored in `prompt` and `host` mode."
+    },
+    "returns": "On success `ok: true` and the `command` that ran. On failure a tool error that names the command and the system's message.",
+    "example": {
+      "ask": "Release the NIGHTLY job I held, 412877/DEVUSER/NIGHTLY.",
+      "arguments": { "jobName": "412877/DEVUSER/NIGHTLY", "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"command\": \"RLSJOB JOB(412877/DEVUSER/NIGHTLY)\", \"code\": 0 }"
+    },
+    "related": ["ibmi.jobs.hold", "ibmi.jobs.find"]
+  },
+
+  "ibmi.jobs.end": {
+    "summary": "End a job with ENDJOB, controlled or immediately.",
+    "details": "Runs `ENDJOB JOB(<jobName>) OPTION(<option>) DELAY(<delaySeconds>)` through `QSYS2.QCMDEXC` in the connection's job, with a 45-second limit.\n\nApproval, under the default guarded policy:\n\n- `prompt` mode (the default): the person is asked first (operation `qsys.write`).\n- `agent` mode: the call needs `approve: true`.\n- `host` mode: ending a job is the operation `jobs.end`, which is in `alwaysConfirm` by default, so the person is asked every time. A job this server submitted itself (through `ibmi.jobs.runTest`, or an `SBMJOB` with `ibmi.cl.run`) is ended as `jobs.endOwn`, which is routine.\n- Under the `power-user` profile nobody is asked.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
+    "params": {
+      "jobName": "The job as number/user/name (123456/DEVUSER/NIGHTLY). Required.",
+      "option": "`*CNTRLD` (default) lets the job end its work within the delay; `*IMMED` ends it at once.",
+      "delaySeconds": "The DELAY value in seconds for a controlled end. Default 30, from 0 to 99999.",
+      "connectionName": "The saved connection to use. Left out, the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to confirm. Ignored in `prompt` and `host` mode."
+    },
+    "returns": "On success `ok: true` and the `command` that ran. On failure a tool error that names the command and the system's message.",
+    "example": {
+      "ask": "End the test job 412901/DEVUSER/ORDTST now.",
+      "arguments": { "jobName": "412901/DEVUSER/ORDTST", "option": "*IMMED", "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"command\": \"ENDJOB JOB(412901/DEVUSER/ORDTST) OPTION(*IMMED) DELAY(30)\", \"code\": 0 }"
+    },
+    "notes": [
+      "Ending a job that waits on a question is usually better than answering it blind: find out why it asked first (ibmi.jobs.diagnose)."
+    ],
+    "related": ["ibmi.jobs.hold", "ibmi.jobs.waiting", "ibmi.jobs.runTest"]
+  },
+
+  "ibmi.jobs.runTest": {
+    "summary": "Run one CL command as a watched batch job, wait for it to end, and end it if it asks a question or runs out of time.",
+    "details": "Use it to try a program that has not run before. A program called in the connection's own job (`ibmi.cl.run` or SQL `CALL`) can leave that shared job waiting on a message.\n\nWhat happens on the system:\n\n1. Before anything is submitted it checks that the job services answer and that no job of the same name and user has just entered the system. If either fails, nothing is submitted.\n2. It submits `SBMJOB CMD(<command>) JOB(<name>) ... INQMSGRPY(*DFT) LOG(4 00 *SECLVL)`, adding `JOBD`, `JOBQ`, `INLLIBL` and `CURLIB` when given. The submit is given 30 seconds.\n3. It finds the new job (this user, this name, entered since the submit, and submitted by the connection's job when that is known) and watches it every 1 to 5 seconds.\n4. If the job asks a question it is ended with `ENDJOB OPTION(*IMMED)`. With `INQMSGRPY(*DFT)` the system has already given the default reply; this tool never replies itself.\n5. If it is still running or still on its job queue after `timeoutSeconds`, it is ended.\n6. If the job can no longer be watched (three failed looks in a row, or failed looks once time is up), it is ended so it is not left unwatched.\n\nPolicy and approval: the command is held to `denyCommands` and `allowCommands` as if it were run directly, and the `SBMJOB` as it will run goes through the same approval as `ibmi.cl.run` (operation `cl.run`), so an `allowCommands` list must name `SBMJOB` too. The libraries of `jobQueue` and `jobDescription` are checked against `denyLibraries` and `allowLibraries`. Under guarded `prompt` mode the person is asked; `agent` mode needs `approve: true`; `host` mode asks only when the command inside is critical (for example a `DLT*` command, or a target outside `trustedLibraries`). Refused when the connection is read-only or its policy profile is `read-only`.\n\nThe ends the tool issues itself ask nobody: they are covered by the approval of this call. When the policy denies `ENDJOB`, the job is reported instead of ended.",
+    "params": {
+      "command": "What the job runs: one CL command on one line, without `/* */` comments or double quotes, and not an SBMJOB. For example CALL PGM(MYLIB/ORDERS) PARM('A'). Required.",
+      "jobName": "Start of the job name. Its first six characters are kept and four random characters are added. Left out, a name of `T`, four characters of the time and three random ones is made up.",
+      "libraryList": "The job's initial library list (INLLIBL), up to 250 names. Left out, the job description decides.",
+      "currentLibrary": "The job's current library (CURLIB).",
+      "jobQueue": "Job queue, NAME or LIBRARY/NAME. Left out, the job description decides.",
+      "jobDescription": "Job description, NAME or LIBRARY/NAME. Left out, the user profile's.",
+      "timeoutSeconds": "How long the job may take, time on the job queue included, before it is ended. Default 120 (or the connection's `testJobTimeoutSeconds`), from 5 to 3600. Keep it under your client's own time limit for a tool call.",
+      "onInquiry": "When the job asks a question: `end` it (default, or the connection's `testJobOnInquiry`) or `report` and leave it.",
+      "onTimeout": "When time is up: `end` it (default, or the connection's `testJobOnTimeout`) or `report` and leave it.",
+      "connectionName": "The saved connection to use. Left out, the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to confirm. Ignored in `prompt` and `host` mode."
+    },
+    "returns": "`ok` (true only for `completed`), `outcome`, `jobName`, `submitted` (the SBMJOB text), `seconds`, `note` (what happened and what to do next), and when known `inquiry` (id, text), `ended` (byWatcher, verified, completionStatus, endReason), `jobQueue` and `jobLog` (the last messages seen while it ran). It may also carry `waitingJobs`/`waitingJobsNote` and `stuckJob`/`stuckJobNote`.",
+    "example": {
+      "ask": "Try out MYLIB/ORDERS with parameter A in a batch job, with MYLIB and APPLIB on the library list.",
+      "arguments": { "command": "CALL PGM(MYLIB/ORDERS) PARM('A')", "jobName": "ORDTST", "libraryList": ["MYLIB", "APPLIB", "QGPL"], "timeoutSeconds": 90, "connectionName": "DEV400" },
+      "result": "{\n  \"ok\": false, \"outcome\": \"ended-on-inquiry\", \"jobName\": \"412901/DEVUSER/ORDTST7K2Q\", \"seconds\": 6.4,\n  \"submitted\": \"SBMJOB CMD(CALL PGM(MYLIB/ORDERS) PARM('A')) JOB(ORDTST7K2Q) INLLIBL(MYLIB APPLIB QGPL) INQMSGRPY(*DFT) LOG(4 00 *SECLVL)\",\n  \"inquiry\": { \"id\": \"RNQ0121\", \"text\": \"Array index not valid (C G D F).\", \"count\": 1 },\n  \"ended\": { \"byWatcher\": true, \"verified\": true },\n  \"note\": \"The job asked a question (RNQ0121 ...) and was ended; nobody was asked to reply. Find why the program asks before running it again: do not resubmit it unchanged.\"\n}"
+    },
+    "notes": [
+      "Outcomes: completed, completed-after-inquiry, failed, ended-on-inquiry, waiting-on-inquiry, ended-on-timeout, still-running, not-started, not-found, not-available, submit-timed-out, watch-lost, unknown. The Jobs guide explains each.",
+      "A job description with its own USER runs the job under another user, so it is not found and not watched (outcome not-found).",
+      "Every run leaves a QPJOBLOG spooled file: read it with ibmi.jobs.log or ibmi.jobs.diagnose.",
+      "The watch runs inside the tool call: if the client gives up first or the server stops, the job is no longer watched."
+    ],
+    "related": ["ibmi.jobs.diagnose", "ibmi.jobs.log", "ibmi.jobs.waiting", "ibmi.jobs.end"]
+  },
+
+  "ibmi.spool.list": {
+    "summary": "List spooled files, newest first, filtered by user, output queue or job.",
+    "details": "When `userName` or a qualified `jobName` is given it reads `QSYS2.SPOOLED_FILE_INFO`, which filters inside the service and is fast. Otherwise it reads `QSYS2.OUTPUT_QUEUE_ENTRIES`, which looks at every spooled file on the system before filtering and can take minutes on a large system. Older forms of these services are tried in turn when one is missing.\n\nOnly reads. Allowed under every policy, including read-only.",
+    "params": {
+      "connectionName": "The saved connection to use. Left out, the active connection.",
+      "limit": "How many spooled files at most. Default 200, from 1 to 5000.",
+      "userName": "Only spooled files owned by this user profile.",
+      "outputQueue": "Only spooled files on this output queue.",
+      "outputQueueLibrary": "Only output queues in this library.",
+      "jobName": "Only spooled files of this job: number/user/name, or a simple job name."
+    },
+    "returns": "An array of spooled files. Each keeps every column the service returned and adds `jobName`, `spooledFileName`, `spooledFileNumber`, `outputQueue`, `outputQueueLibrary`, `userName`, `createdAt`, `totalPages` and `status`.",
+    "example": {
+      "ask": "What spooled files do I have from job 412877/DEVUSER/NIGHTLY?",
+      "arguments": { "jobName": "412877/DEVUSER/NIGHTLY", "connectionName": "DEV400" },
+      "result": "[\n  { \"source\": \"spool\", \"jobName\": \"412877/DEVUSER/NIGHTLY\", \"spooledFileName\": \"QPJOBLOG\", \"spooledFileNumber\": 3,\n    \"outputQueue\": \"QEZJOBLOG\", \"outputQueueLibrary\": \"QUSRSYS\", \"userName\": \"DEVUSER\", \"createdAt\": \"2026-12-10 23:04:51\", \"totalPages\": 4, \"status\": \"READY\" },\n  { \"source\": \"spool\", \"jobName\": \"412877/DEVUSER/NIGHTLY\", \"spooledFileName\": \"ORDRPT\", \"spooledFileNumber\": 2, \"outputQueue\": \"PRT01\", \"totalPages\": 12, \"status\": \"READY\" }\n]"
+    },
+    "notes": [
+      "Give userName or a qualified jobName whenever you can: without them the list scans every spooled file on the system.",
+      "With userName, give jobName qualified (number/user/name); a simple job name together with userName may find nothing."
+    ],
+    "related": ["ibmi.spool.read", "ibmi.spool.hold", "ibmi.spool.move", "ibmi.spool.delete"]
+  },
+
+  "ibmi.spool.read": {
+    "summary": "Read the lines of one spooled file.",
+    "details": "Reads `QSYS2.DISPLAY_SPOOLED_FILE_DATA`, or `SYSTOOLS.SPOOLED_FILE_DATA` on a system that does not have it. Lines come back in order from the first.\n\nOnly reads. Allowed under every policy, including read-only.",
+    "params": {
+      "jobName": "The job that made the spooled file, as number/user/name. Required.",
+      "spooledFileName": "The spooled file name, for example QPJOBLOG or ORDRPT. Required.",
+      "spooledFileNumber": "The spooled file number within the job (from ibmi.spool.list). Required; values below 1 are read as 1.",
+      "limit": "How many lines at most, from the first. Default 200, from 1 to 5000.",
+      "connectionName": "The saved connection to use. Left out, the active connection."
+    },
+    "returns": "An array of lines, each with `lineNumber` and `text` (plus the raw `ORDINAL_POSITION` and `SPOOLED_DATA` columns).",
+    "example": {
+      "ask": "Show me the first 50 lines of ORDRPT number 2 from job 412877/DEVUSER/NIGHTLY.",
+      "arguments": { "jobName": "412877/DEVUSER/NIGHTLY", "spooledFileName": "ORDRPT", "spooledFileNumber": 2, "limit": 50, "connectionName": "DEV400" },
+      "result": "[\n  { \"source\": \"spool\", \"lineNumber\": 1, \"text\": \"ORDRPT                 Daily order summary                 Page 1\" },\n  { \"source\": \"spool\", \"lineNumber\": 2, \"text\": \"Order     Customer   Amount\" }\n]"
+    },
+    "notes": [
+      "To read a printed job log as messages rather than lines, use ibmi.jobs.log, which parses it."
+    ],
+    "related": ["ibmi.spool.list", "ibmi.jobs.log"]
+  },
+
+  "ibmi.spool.hold": {
+    "summary": "Hold a spooled file with HLDSPLF.",
+    "details": "Runs `HLDSPLF FILE(<name>) JOB(<jobName>) SPLNBR(<number>)` through `QSYS2.QCMDEXC`, with a 45-second limit.\n\nApproval: under the default guarded policy this is `qsys.write`. In `prompt` mode (the default) the person is asked first; in `agent` mode the call needs `approve: true`; in `host` mode it is routine. Under the `power-user` profile nobody is asked.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
+    "params": {
+      "jobName": "The job that made the spooled file, as number/user/name. Required.",
+      "spooledFileName": "The spooled file name. Required.",
+      "spooledFileNumber": "The spooled file number. Required; a value that is not a positive number is sent as *LAST.",
+      "connectionName": "The saved connection to use. Left out, the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to confirm. Ignored in `prompt` and `host` mode."
+    },
+    "returns": "On success `ok: true` and the `command` that ran. On failure a tool error that names the command and the system's message.",
+    "example": {
+      "ask": "Hold ORDRPT number 2 of job 412877/DEVUSER/NIGHTLY so it does not print.",
+      "arguments": { "jobName": "412877/DEVUSER/NIGHTLY", "spooledFileName": "ORDRPT", "spooledFileNumber": 2, "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"command\": \"HLDSPLF FILE(ORDRPT) JOB(412877/DEVUSER/NIGHTLY) SPLNBR(2)\", \"code\": 0 }"
+    },
+    "related": ["ibmi.spool.release", "ibmi.spool.list"]
+  },
+
+  "ibmi.spool.release": {
+    "summary": "Release a held spooled file with RLSSPLF.",
+    "details": "Runs `RLSSPLF FILE(<name>) JOB(<jobName>) SPLNBR(<number>)` through `QSYS2.QCMDEXC`, with a 45-second limit.\n\nApproval: under the default guarded policy this is `qsys.write`. In `prompt` mode (the default) the person is asked first; in `agent` mode the call needs `approve: true`; in `host` mode it is routine. Under the `power-user` profile nobody is asked.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
+    "params": {
+      "jobName": "The job that made the spooled file, as number/user/name. Required.",
+      "spooledFileName": "The spooled file name. Required.",
+      "spooledFileNumber": "The spooled file number. Required; a value that is not a positive number is sent as *LAST.",
+      "connectionName": "The saved connection to use. Left out, the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to confirm. Ignored in `prompt` and `host` mode."
+    },
+    "returns": "On success `ok: true` and the `command` that ran. On failure a tool error that names the command and the system's message.",
+    "example": {
+      "ask": "Release ORDRPT number 2 of job 412877/DEVUSER/NIGHTLY.",
+      "arguments": { "jobName": "412877/DEVUSER/NIGHTLY", "spooledFileName": "ORDRPT", "spooledFileNumber": 2, "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"command\": \"RLSSPLF FILE(ORDRPT) JOB(412877/DEVUSER/NIGHTLY) SPLNBR(2)\", \"code\": 0 }"
+    },
+    "related": ["ibmi.spool.hold", "ibmi.spool.list"]
+  },
+
+  "ibmi.spool.delete": {
+    "summary": "Delete a spooled file with DLTSPLF.",
+    "details": "Runs `DLTSPLF FILE(<name>) JOB(<jobName>) SPLNBR(<number>)` through `QSYS2.QCMDEXC`, with a 45-second limit. A deleted spooled file cannot be brought back.\n\nApproval, under the default guarded policy: in `prompt` mode (the default) the person is asked first (operation `qsys.write`); in `agent` mode the call needs `approve: true`; in `host` mode this is `spool.delete`, which is in `alwaysConfirm` by default, so the person is asked every time. Under the `power-user` profile nobody is asked.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
+    "params": {
+      "jobName": "The job that made the spooled file, as number/user/name. Required.",
+      "spooledFileName": "The spooled file name. Required.",
+      "spooledFileNumber": "The spooled file number. Required; a value that is not a positive number is sent as *LAST.",
+      "connectionName": "The saved connection to use. Left out, the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to confirm. Ignored in `prompt` and `host` mode."
+    },
+    "returns": "On success `ok: true` and the `command` that ran. On failure a tool error that names the command and the system's message.",
+    "example": {
+      "ask": "Delete ORDRPT number 2 of job 412877/DEVUSER/NIGHTLY; it was a bad run.",
+      "arguments": { "jobName": "412877/DEVUSER/NIGHTLY", "spooledFileName": "ORDRPT", "spooledFileNumber": 2, "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"command\": \"DLTSPLF FILE(ORDRPT) JOB(412877/DEVUSER/NIGHTLY) SPLNBR(2)\", \"code\": 0 }"
+    },
+    "notes": [
+      "Check the number with ibmi.spool.list first: a job often has several spooled files of the same name."
+    ],
+    "related": ["ibmi.spool.list", "ibmi.spool.hold"]
+  },
+
+  "ibmi.spool.move": {
+    "summary": "Move a spooled file to another output queue with CHGSPLFA.",
+    "details": "Runs `CHGSPLFA FILE(<name>) JOB(<jobName>) SPLNBR(<number>) OUTQ(<library>/<queue>)` through `QSYS2.QCMDEXC`, with a 45-second limit.\n\nApproval, under the default guarded policy: in `prompt` mode (the default) the person is asked first (operation `qsys.write`); in `agent` mode the call needs `approve: true`; in `host` mode this is `spool.move`, which is in `alwaysConfirm` by default, so the person is asked every time. Under the `power-user` profile nobody is asked. `outQueueLibrary` is checked against the connection's `denyLibraries` and `allowLibraries`.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
+    "params": {
+      "jobName": "The job that made the spooled file, as number/user/name. Required.",
+      "spooledFileName": "The spooled file name. Required.",
+      "spooledFileNumber": "The spooled file number. Required; a value that is not a positive number is sent as *LAST.",
+      "outQueueLibrary": "Library of the output queue to move it to. Required; a name, not *LIBL.",
+      "outQueue": "The output queue to move it to. Required.",
+      "connectionName": "The saved connection to use. Left out, the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to confirm. Ignored in `prompt` and `host` mode."
+    },
+    "returns": "On success `ok: true` and the `command` that ran. On failure a tool error that names the command and the system's message.",
+    "example": {
+      "ask": "Move ORDRPT number 2 of job 412877/DEVUSER/NIGHTLY to output queue MYLIB/HOLDQ.",
+      "arguments": { "jobName": "412877/DEVUSER/NIGHTLY", "spooledFileName": "ORDRPT", "spooledFileNumber": 2, "outQueueLibrary": "MYLIB", "outQueue": "HOLDQ", "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"command\": \"CHGSPLFA FILE(ORDRPT) JOB(412877/DEVUSER/NIGHTLY) SPLNBR(2) OUTQ(MYLIB/HOLDQ)\", \"code\": 0 }"
+    },
+    "related": ["ibmi.spool.list", "ibmi.spool.hold"]
+  },
+
+  "ibmi.subsystems.list": {
+    "summary": "List the subsystems that have jobs, with a count of jobs in each.",
+    "details": "Built from the same job list as `ibmi.jobs.list` (up to 5000 jobs): the jobs are counted by subsystem and sorted by name. Jobs with no subsystem are counted as `UNKNOWN`. A subsystem that is active but has no jobs in that list does not appear, and the list is not read from the subsystem descriptions.\n\nOnly reads. Allowed under every policy, including read-only.",
+    "params": {
+      "limit": "How many subsystems at most. Default 200, from 1 to 5000.",
+      "connectionName": "The saved connection to use. Left out, the active connection."
+    },
+    "returns": "An array of `{ subsystem, activeJobs }`, sorted by subsystem name.",
+    "example": {
+      "ask": "Which subsystems are busy?",
+      "arguments": { "connectionName": "DEV400" },
+      "result": "[\n  { \"subsystem\": \"QBATCH\", \"activeJobs\": 4 },\n  { \"subsystem\": \"QINTER\", \"activeJobs\": 12 },\n  { \"subsystem\": \"QUSRWRK\", \"activeJobs\": 57 }\n]"
+    },
+    "notes": [
+      "The counts are of rows in the job list, which can include jobs that are not active; on a large system they stop at 5000 jobs."
+    ],
+    "related": ["ibmi.subsystems.status", "ibmi.jobs.list"]
+  },
+
+  "ibmi.subsystems.status": {
+    "summary": "List the jobs in one subsystem.",
+    "details": "Runs the same job query as `ibmi.jobs.list` with the subsystem filter and returns the jobs found with their count.\n\nOnly reads. Allowed under every policy, including read-only.",
+    "params": {
+      "subsystem": "The subsystem name, for example QBATCH. Required.",
+      "limit": "How many jobs at most. Default 500, from 1 to 5000.",
+      "connectionName": "The saved connection to use. Left out, the active connection."
+    },
+    "returns": "`subsystem`, `activeJobs` (the number of jobs returned, so at most `limit`) and `jobs` (the same fields as ibmi.jobs.list).",
+    "example": {
+      "ask": "What is running in QBATCH?",
+      "arguments": { "subsystem": "QBATCH", "connectionName": "DEV400" },
+      "result": "{\n  \"subsystem\": \"QBATCH\", \"activeJobs\": 1,\n  \"jobs\": [ { \"source\": \"job\", \"jobName\": \"412877/DEVUSER/NIGHTLY\", \"subsystem\": \"QBATCH\", \"status\": \"RUN\", \"userName\": \"DEVUSER\", \"type\": \"BCH\" } ]\n}"
+    },
+    "notes": [
+      "It does not say whether the subsystem itself is active: a subsystem with no jobs and one that is not started both return zero jobs."
+    ],
+    "related": ["ibmi.subsystems.list", "ibmi.jobs.list"]
+  },
+
+  "ibmi.subsystems.start": {
+    "summary": "Start a subsystem with STRSBS.",
+    "details": "Runs `STRSBS SBSD(<library>/<name>)` through `QSYS2.QCMDEXC`, with a 45-second limit.\n\nApproval: under the default guarded policy this is `qsys.write`. In `prompt` mode (the default) the person is asked first; in `agent` mode the call needs `approve: true`; in `host` mode it is routine. Under the `power-user` profile nobody is asked. The library is checked against the connection's `denyLibraries` and `allowLibraries`.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
+    "params": {
+      "subsystemDescription": "The subsystem description as LIBRARY/NAME, for example QSYS/QBATCH. Required; both parts must be names (no *LIBL).",
+      "connectionName": "The saved connection to use. Left out, the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to confirm. Ignored in `prompt` and `host` mode."
+    },
+    "returns": "On success `ok: true` and the `command` that ran. On failure a tool error that names the command and the system's message.",
+    "example": {
+      "ask": "Start the APPSBS subsystem in APPLIB.",
+      "arguments": { "subsystemDescription": "APPLIB/APPSBS", "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"command\": \"STRSBS SBSD(APPLIB/APPSBS)\", \"code\": 0 }"
+    },
+    "related": ["ibmi.subsystems.end", "ibmi.subsystems.list"]
+  },
+
+  "ibmi.subsystems.end": {
+    "summary": "End a subsystem with ENDSBS, controlled or immediately.",
+    "details": "Runs `ENDSBS SBS(<subsystem>) OPTION(<option>) DELAY(<delaySeconds>)` through `QSYS2.QCMDEXC`, with a 45-second limit. Every job in the subsystem is ended with it.\n\nApproval, under the default guarded policy: in `prompt` mode (the default) the person is asked first (operation `qsys.write`); in `agent` mode the call needs `approve: true`; in `host` mode this is `subsystems.end`, which is in `alwaysConfirm` by default, so the person is asked every time. Under the `power-user` profile nobody is asked.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
+    "params": {
+      "subsystem": "The subsystem name, for example APPSBS. Required.",
+      "option": "`*CNTRLD` (default) lets jobs end within the delay; `*IMMED` ends them at once.",
+      "delaySeconds": "The DELAY value in seconds for a controlled end. Default 30, from 0 to 99999.",
+      "connectionName": "The saved connection to use. Left out, the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to confirm. Ignored in `prompt` and `host` mode."
+    },
+    "returns": "On success `ok: true` and the `command` that ran. On failure a tool error that names the command and the system's message.",
+    "example": {
+      "ask": "End the APPSBS subsystem, controlled, with two minutes for jobs to finish.",
+      "arguments": { "subsystem": "APPSBS", "option": "*CNTRLD", "delaySeconds": 120, "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"command\": \"ENDSBS SBS(APPSBS) OPTION(*CNTRLD) DELAY(120)\", \"code\": 0 }"
+    },
+    "notes": [
+      "Ending the subsystem that runs this connection's own server jobs ends the connection too."
+    ],
+    "related": ["ibmi.subsystems.start", "ibmi.subsystems.status"]
+  },
+
+  "ibmi.msgq.read": {
+    "summary": "Read the newest messages on a message queue, QSYS/QSYSOPR by default.",
+    "details": "Reads `QSYS2.MESSAGE_QUEUE_INFO` for the queue, newest message first. Each message carries its key in hex, which is what `ibmi.msgq.reply` takes.\n\nOnly reads. Allowed under every policy, including read-only. Reading a queue needs authority to it on the system.",
+    "params": {
+      "library": "Library of the message queue. Default QSYS.",
+      "messageQueue": "The message queue. Default QSYSOPR. For a user's queue give the user profile name and library QUSRSYS.",
+      "limit": "How many messages at most. Default 200, from 1 to 5000.",
+      "connectionName": "The saved connection to use. Left out, the active connection."
+    },
+    "returns": "An array of messages, each with `messageKey` (hex), `messageId`, `messageType` (for example INQUIRY, INFORMATIONAL, REPLY), `severity`, `text`, `senderUser` and `sentAt`.",
+    "example": {
+      "ask": "What is on the system operator queue?",
+      "arguments": { "limit": 20, "connectionName": "DEV400" },
+      "result": "[\n  { \"source\": \"msgq\", \"messageKey\": \"0000A3F2\", \"messageId\": \"RNQ0121\", \"messageType\": \"INQUIRY\", \"severity\": 99,\n    \"text\": \"Array index not valid (C G D F).\", \"senderUser\": \"DEVUSER\", \"sentAt\": \"2026-12-11 09:14:02\" }\n]"
+    },
+    "notes": [
+      "The list does not say whether an inquiry has already been answered: a later REPLY message on the queue does."
+    ],
+    "related": ["ibmi.msgq.reply", "ibmi.msgq.send", "ibmi.jobs.waiting"]
+  },
+
+  "ibmi.msgq.send": {
+    "summary": "Send a message to a message queue, QSYS/QSYSOPR by default.",
+    "details": "`*INFO` and `*INQ` messages are sent with `SNDMSG`; an inquiry asks for its reply on the same queue (`RPYMSGQ`). `*COMP` and `*DIAG` are sent with `SNDPGMMSG`. The command runs through `QSYS2.QCMDEXC`, with a 45-second limit.\n\nApproval: under the default guarded policy this is `qsys.write`. In `prompt` mode (the default) the person is asked first; in `agent` mode the call needs `approve: true`; in `host` mode it is routine. Under the `power-user` profile nobody is asked.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
+    "params": {
+      "library": "Library of the message queue. Default QSYS.",
+      "messageQueue": "The message queue. Default QSYSOPR.",
+      "message": "The message text. Required, not blank.",
+      "messageType": "`*INFO` (default), `*INQ`, `*COMP` or `*DIAG`.",
+      "connectionName": "The saved connection to use. Left out, the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to confirm. Ignored in `prompt` and `host` mode."
+    },
+    "returns": "On success `ok: true`, the `command` that ran and `requestedMessageType`. On failure a tool error that names the command and the system's message.",
+    "example": {
+      "ask": "Tell the operator that the ORDERS test run on DEV400 is finished.",
+      "arguments": { "message": "ORDERS test run finished, results in MYLIB/ORDRES.", "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"command\": \"SNDMSG MSG('ORDERS test run finished, results in MYLIB/ORDRES.') TOMSGQ(QSYS/QSYSOPR) MSGTYPE(*INFO)\", \"requestedMessageType\": \"*INFO\" }"
+    },
+    "related": ["ibmi.msgq.read", "ibmi.msgq.reply"]
+  },
+
+  "ibmi.msgq.reply": {
+    "summary": "Reply to an inquiry message on a message queue by its key.",
+    "details": "Runs `SNDRPY MSGKEY(X'<key>') MSGQ(<library>/<queue>) RPY('<reply>')` through `QSYS2.QCMDEXC`, with a 45-second limit. The job that asked carries on with that reply.\n\nApproval: under the default guarded policy this is `qsys.write`. In `prompt` mode (the default) the person is asked first; in `agent` mode the call needs `approve: true`; in `host` mode it is routine. Under the `power-user` profile nobody is asked.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
+    "params": {
+      "library": "Library of the message queue. Default QSYS.",
+      "messageQueue": "The message queue the inquiry is on. Default QSYSOPR.",
+      "messageKey": "The message key in hex, as ibmi.msgq.read returns it (0000A3F2), or written as X'0000A3F2'. 4 to 64 hex digits. Required.",
+      "reply": "The reply text, for example C, D, G or I. Required, not blank.",
+      "connectionName": "The saved connection to use. Left out, the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to confirm. Ignored in `prompt` and `host` mode."
+    },
+    "returns": "On success `ok: true` and the `command` that ran. On failure a tool error that names the command and the system's message.",
+    "example": {
+      "ask": "Answer the RNQ0121 on QSYSOPR with C to cancel the program.",
+      "arguments": { "messageKey": "0000A3F2", "reply": "C", "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"command\": \"SNDRPY MSGKEY(X'0000A3F2') MSGQ(QSYS/QSYSOPR) RPY('C')\", \"code\": 0 }"
+    },
+    "notes": [
+      "A reply decides what a program does next. Agree the reply with the person; mcp-for-i itself never replies on its own."
+    ],
+    "related": ["ibmi.msgq.read", "ibmi.jobs.waiting", "ibmi.jobs.end"]
+  },
+
+  "ibmi.locks.list": {
+    "summary": "List object locks: which job holds or waits for a lock on an object.",
+    "details": "Reads the `QSYS2.OBJECT_LOCK_INFO` view, with the filters in its WHERE clause so the row limit applies to matching locks only. If the member column is named differently on the release, the object filters are kept and the member is matched after reading (up to 5000 rows).\n\nGive at least a library and object: without filters it returns the first locks it finds on the whole system.\n\nOnly reads. Allowed under every policy, including read-only.",
+    "params": {
+      "objectLibrary": "Library of the object.",
+      "objectName": "The object name.",
+      "objectType": "Object type, for example *FILE, *DTAARA or *PGM.",
+      "member": "Only locks on this member of a file.",
+      "limit": "How many locks at most. Default 200, from 1 to 5000.",
+      "connectionName": "The saved connection to use. Left out, the active connection."
+    },
+    "returns": "An array of locks, each with `objectLibrary`, `objectName`, `objectType`, `member`, `lockState` (for example *SHRRD, *EXCL), `lockScope`, `lockHolderJob` and `lockHolderUser`.",
+    "example": {
+      "ask": "Who has a lock on APPLIB/ORDHDR?",
+      "arguments": { "objectLibrary": "APPLIB", "objectName": "ORDHDR", "objectType": "*FILE", "connectionName": "DEV400" },
+      "result": "[\n  { \"source\": \"lock\", \"objectLibrary\": \"APPLIB\", \"objectName\": \"ORDHDR\", \"objectType\": \"*FILE\", \"member\": null,\n    \"lockState\": \"*SHRRD\", \"lockScope\": \"JOB\", \"lockHolderJob\": \"412877/DEVUSER/NIGHTLY\", \"lockHolderUser\": \"DEVUSER\" }\n]"
+    },
+    "related": ["ibmi.jobs.diagnose", "ibmi.jobs.end", "ibmi.authority.object.get"]
+  },
+
+  "ibmi.authority.object.get": {
+    "summary": "Show who has which authority to an object.",
+    "details": "Reads the `QSYS2.OBJECT_PRIVILEGES` view for the library and object, then keeps the rows of the given object type (rows that do not say a type are kept). The object type defaults to `*FILE`, so give it for any other kind of object.\n\nOnly reads. Allowed under every policy, including read-only.",
+    "params": {
+      "library": "Library of the object. Required.",
+      "object": "The object name. Required.",
+      "objectType": "Object type, for example *PGM, *DTAARA or *DTAQ. Default *FILE.",
+      "limit": "How many rows to read at most, before the type filter. Default 500, from 1 to 5000.",
+      "connectionName": "The saved connection to use. Left out, the active connection."
+    },
+    "returns": "An array of rows, each with `objectLibrary`, `objectName`, `objectType`, `grantee` (a user profile, a group or *PUBLIC), `authority` (for example *ALL, *CHANGE, *USE, *EXCLUDE or USER DEFINED), `grantor`, `inherited`, and `raw` with every column the view returned (owner, authorization list and the individual object and data authorities).",
+    "example": {
+      "ask": "Who can use program APPLIB/ORDERS?",
+      "arguments": { "library": "APPLIB", "object": "ORDERS", "objectType": "*PGM", "connectionName": "DEV400" },
+      "result": "[\n  { \"source\": \"authority\", \"objectLibrary\": \"APPLIB\", \"objectName\": \"ORDERS\", \"objectType\": \"*PGM\", \"grantee\": \"*PUBLIC\", \"authority\": \"*USE\", \"raw\": { \"...\": \"...\" } },\n  { \"source\": \"authority\", \"objectLibrary\": \"APPLIB\", \"objectName\": \"ORDERS\", \"objectType\": \"*PGM\", \"grantee\": \"DEVUSER\", \"authority\": \"*ALL\", \"raw\": { \"...\": \"...\" } }\n]"
+    },
+    "notes": [
+      "An empty answer for a non-file object usually means objectType was left at its default *FILE.",
+      "To change authority, run GRTOBJAUT or RVKOBJAUT with ibmi.cl.run; there is no dedicated tool for it."
+    ],
+    "related": ["ibmi.locks.list"]
+  },
+
+  "ibmi.dataqueue.send": {
+    "summary": "Send an entry to a data queue.",
+    "details": "Calls `QSYS2.SEND_DATA_QUEUE` with the text as the message data. On a system without that service it falls back to the `QSNDDTAQ` API through a CL `CALL`; the fallback takes printable single-byte text only, up to 5000 characters.\n\nThe entry is sent as character data, without a key.\n\nApproval: under the default guarded policy this is `qsys.write`. In `prompt` mode (the default) the person is asked first; in `agent` mode the call needs `approve: true`; in `host` mode it is routine unless the connection has `trustedLibraries` and the queue's library is not in it. Under the `power-user` profile nobody is asked. The library is checked against `denyLibraries` and `allowLibraries`.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
+    "params": {
+      "library": "Library of the data queue. Required.",
+      "queue": "The data queue name. Required.",
+      "message": "The entry to send, as text. Required, not empty.",
+      "connectionName": "The saved connection to use. Left out, the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to confirm. Ignored in `prompt` and `host` mode."
+    },
+    "returns": "On success `ok: true`, `method` (`qsys2.send_data_queue` or `api.qsnddtaq`), `library`, `queue` and `messageLength`, or the `command` used by the fallback. On failure a tool error with the system's message.",
+    "example": {
+      "ask": "Put ORDER 10042 READY on data queue MYLIB/ORDQ.",
+      "arguments": { "library": "MYLIB", "queue": "ORDQ", "message": "ORDER 10042 READY", "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"method\": \"qsys2.send_data_queue\", \"library\": \"MYLIB\", \"queue\": \"ORDQ\", \"messageLength\": 17 }"
+    },
+    "notes": [
+      "A program waiting on the queue will act on the entry at once: send to a production queue only on purpose."
+    ],
+    "related": ["ibmi.dataqueue.receive"]
+  },
+
+  "ibmi.dataqueue.receive": {
+    "summary": "Look at the next entry on a data queue without removing it, or receive it and take it off the queue.",
+    "details": "With `remove` false (the default) it peeks: `QSYS2.RECEIVE_DATA_QUEUE` with `REMOVE => 'NO'`, or `QSYS2.DATA_QUEUE_ENTRIES` on a system without that. A peek never falls back to anything that removes the entry, and it needs no approval.\n\nWith `remove` true it calls `QSYS2.RECEIVE_DATA_QUEUE` with `REMOVE => 'YES'`: the entry is gone for any other program that would have read it. That is the operation `dataqueue.remove`. Under the default guarded policy: in `prompt` mode the person is asked first; in `agent` mode the call needs `approve: true`; in `host` mode it is in `alwaysConfirm` by default, so the person is asked every time. Under the `power-user` profile nobody is asked. Refused with remove when the connection is read-only or its policy profile is `read-only`.\n\nAt most one entry comes back per call.",
+    "params": {
+      "library": "Library of the data queue. Required.",
+      "queue": "The data queue name. Required.",
+      "waitSeconds": "How long to wait for an entry when the queue is empty, 0 to 60. Default 0 (do not wait).",
+      "remove": "false (default) to peek; true to take the entry off the queue.",
+      "approve": "Only used when the connection's approvalMode is `agent` and remove is true: set true to confirm. Ignored in `prompt` and `host` mode.",
+      "connectionName": "The saved connection to use. Left out, the active connection."
+    },
+    "returns": "An array with at most one entry: `message` (the data as text), `sender`, `sentAt` and `key`. An empty array when the queue had no entry in time.",
+    "example": {
+      "ask": "What is waiting on data queue MYLIB/ORDQ? Do not take it off.",
+      "arguments": { "library": "MYLIB", "queue": "ORDQ", "connectionName": "DEV400" },
+      "result": "[ { \"source\": \"dataqueue\", \"message\": \"ORDER 10042 READY\", \"sender\": \"412870/DEVUSER/QZDASOINIT\", \"sentAt\": \"2026-12-11 09:20:11\", \"key\": null } ]"
+    },
+    "notes": [
+      "A wait holds the connection's job for up to waitSeconds; other calls on the connection wait behind it."
+    ],
+    "related": ["ibmi.dataqueue.send"]
+  },
+
+  "ibmi.dataarea.read": {
+    "summary": "Read a data area's type, length and value.",
+    "details": "Reads `QSYS2.DATA_AREA_INFO` for the data area (the table function, or the view on releases without it).\n\nOnly reads. Allowed under every policy, including read-only.",
+    "params": {
+      "library": "Library of the data area. Required.",
+      "dataArea": "The data area name. Required.",
+      "connectionName": "The saved connection to use. Left out, the active connection."
+    },
+    "returns": "An array with the data area: `library`, `dataArea`, `type` (*CHAR, *DEC or *LGL), `length`, `decimalPositions`, `value` and `updatedAt` (null where the service gives no value).",
+    "example": {
+      "ask": "What is in data area APPLIB/ORDCTL?",
+      "arguments": { "library": "APPLIB", "dataArea": "ORDCTL", "connectionName": "DEV400" },
+      "result": "[ { \"source\": \"dataarea\", \"library\": \"APPLIB\", \"dataArea\": \"ORDCTL\", \"type\": \"*CHAR\", \"length\": 20, \"decimalPositions\": 0, \"value\": \"Y2026121100010042\", \"updatedAt\": null } ]"
+    },
+    "related": ["ibmi.dataarea.write", "ibmi.locks.list"]
+  },
+
+  "ibmi.dataarea.write": {
+    "summary": "Change the value of a data area with CHGDTAARA.",
+    "details": "Reads the data area's type and length first, then builds `CHGDTAARA` to suit it:\n\n- `*CHAR`: `CHGDTAARA DTAARA(<lib>/<name> (<start> <length>)) VALUE('<value>')`, so only those positions change. Positions past the data area's length are refused.\n- `*DEC`: `VALUE(<number>)`. The value must be a number that fits the data area's digits and decimal positions; `startPosition` and `length` are refused.\n- `*LGL`: `VALUE('0')` or `VALUE('1')`. 1, true, on, *on and yes mean 1; 0, false, off, *off and no mean 0. `startPosition` and `length` are refused.\n\nWhen the type cannot be read, it is taken as *CHAR. The command runs through `QSYS2.QCMDEXC`, with a 45-second limit.\n\nApproval: under the default guarded policy this is `qsys.write`. In `prompt` mode (the default) the person is asked first; in `agent` mode the call needs `approve: true`; in `host` mode it is routine unless the connection has `trustedLibraries` and the library is not in it. Under the `power-user` profile nobody is asked. The library is checked against `denyLibraries` and `allowLibraries`.\n\nRefused when the connection is read-only or its policy profile is `read-only`.",
+    "params": {
+      "library": "Library of the data area. Required.",
+      "dataArea": "The data area name. Required.",
+      "value": "The new value, as text. Required.",
+      "startPosition": "*CHAR only: the first position to change, from 1 to 2000. Default 1. Leave it out for *DEC and *LGL.",
+      "length": "*CHAR only: how many positions to change, from 1 to 2000. Default the length of value (at least 1). Leave it out for *DEC and *LGL.",
+      "connectionName": "The saved connection to use. Left out, the active connection.",
+      "approve": "Only used when the connection's approvalMode is `agent`: set true to confirm. Ignored in `prompt` and `host` mode."
+    },
+    "returns": "On success `ok: true`, the `command` that ran and `dataAreaType`. On failure a tool error that names the command and the system's message.",
+    "example": {
+      "ask": "Set the first character of APPLIB/ORDCTL to N.",
+      "arguments": { "library": "APPLIB", "dataArea": "ORDCTL", "value": "N", "startPosition": 1, "length": 1, "connectionName": "DEV400" },
+      "result": "{ \"ok\": true, \"command\": \"CHGDTAARA DTAARA(APPLIB/ORDCTL (1 1)) VALUE('N')\", \"dataAreaType\": \"*CHAR\", \"code\": 0 }"
+    },
+    "notes": [
+      "For *CHAR, a value shorter than length is padded with blanks by the system over the positions given; leave length out to change exactly as many positions as the value has.",
+      "Sending startPosition for a *DEC or *LGL data area, even as 1, is refused."
+    ],
+    "related": ["ibmi.dataarea.read"]
+  }
+}

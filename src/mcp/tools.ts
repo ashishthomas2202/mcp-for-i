@@ -792,23 +792,84 @@ export function getTools() {
           maxRows: { type: "number" },
           timeoutMs: { type: "number" },
           includeMetadata: { type: "boolean" },
+          job: { type: "string", description: "Run it in this SQL job, opened with ibmi.sql.jobs.open, instead of the connection's own." },
           connectionName: { type: "string" }
         }
       }
     },
     {
       name: "ibmi.sql.execute",
-      description: "Run SQL statements with guarded policy checks.",
+      description: "Run SQL statements with guarded policy checks. Statements are separated at semicolons; for one statement that holds semicolons of its own (CREATE PROCEDURE/FUNCTION/TRIGGER with a BEGIN ... END body, a compound statement) pass single: true.",
       inputSchema: {
         type: "object",
         properties: {
           sql: { type: "string" },
+          single: { type: "boolean", description: "The text is one statement and is sent whole, not cut at the semicolons inside it. Needs the persistent SQL job (Mapepire)." },
           timeoutMs: { type: "number" },
+          job: { type: "string", description: "Run it in this SQL job, opened with ibmi.sql.jobs.open, instead of the connection's own." },
           connectionName: { type: "string" },
           approve: { type: "boolean" }
         },
         required: ["sql"]
       }
+    },
+    {
+      name: "ibmi.sql.explain",
+      description: "How the database would run one read-only SQL statement (Visual Explain): the steps of the plan as a tree, each with its attributes, and the indexes the database advises. run: true runs the statement to get actual figures; without it the plan is only worked out. Needs the persistent SQL job (Mapepire).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          sql: { type: "string" },
+          run: { type: "boolean", description: "Run the statement to get the plan with actual figures. Default false: the plan is worked out without running it." },
+          timeoutMs: { type: "number" },
+          job: { type: "string", description: "Run it in this SQL job, opened with ibmi.sql.jobs.open, instead of the connection's own." },
+          connectionName: { type: "string" }
+        },
+        required: ["sql"]
+      }
+    },
+    {
+      name: "ibmi.sql.jobs.open",
+      description: "Open an SQL job beside the connection's own, with settings of its own: naming (system: LIB/FILE and the library list; sql: SCHEMA.TABLE and a default schema), its library list, its isolation and whether each statement is committed as it runs. Pass its name as job to ibmi.sql.query, ibmi.sql.execute and ibmi.sql.explain. With autoCommit false, changes wait for a COMMIT or ROLLBACK statement run in that job. Needs the persistent SQL job (Mapepire).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          naming: { type: "string", enum: ["system", "sql"] },
+          libraries: { type: "array", items: { type: "string" } },
+          isolation: { type: "string", enum: ["none", "read uncommitted", "read committed", "repeatable read", "serializable"] },
+          autoCommit: { type: "boolean" },
+          connectionName: { type: "string" }
+        },
+        required: ["name"]
+      }
+    },
+    {
+      name: "ibmi.sql.jobs.list",
+      description: "The SQL jobs opened beside the connection's own with ibmi.sql.jobs.open: name, settings, the IBM i job once it has started, and whether a statement is running in it.",
+      inputSchema: { type: "object", properties: { connectionName: { type: "string" } } }
+    },
+    {
+      name: "ibmi.sql.jobs.close",
+      description: "End an SQL job opened with ibmi.sql.jobs.open. Changes it had not committed are rolled back.",
+      inputSchema: { type: "object", properties: { name: { type: "string" }, connectionName: { type: "string" } }, required: ["name"] }
+    },
+    {
+      name: "ibmi.sql.trace",
+      description: "What the SQL server traces of an SQL job, and the trace gathered so far. level sets it first: OFF, ON (every request), ERRORS (failed requests) or DATASTREAM (requests with the data sent). Without level the trace is only read. Needs the persistent SQL job (Mapepire).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          level: { type: "string", enum: ["OFF", "ON", "ERRORS", "DATASTREAM"] },
+          job: { type: "string", description: "Run it in this SQL job, opened with ibmi.sql.jobs.open, instead of the connection's own." },
+          connectionName: { type: "string" }
+        }
+      }
+    },
+    {
+      name: "ibmi.sql.cancel",
+      description: "Stop the SQL statements this server is running on a connection right now (ibmi.sql.query, ibmi.sql.execute, ibmi.sql.explain): the IBM i is asked to cancel them, and each of those calls ends with a cancelled error. Returns how many were stopped.",
+      inputSchema: { type: "object", properties: { connectionName: { type: "string" } } }
     },
     {
       name: "ibmi.cl.run",
@@ -2258,7 +2319,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       // Ask for one row more than maxRows so truncation can be reported without
       // pulling the whole result set over the wire.
       const capped = applySqlRowCap(sql, maxRows + 1);
-      const result = await runBoundedSqlWithTimeout(conn, capped.sql, maxRows + 1, timeoutMs);
+      const result = await runBoundedSqlWithTimeout(conn, capped.sql, maxRows + 1, timeoutMs, jobArg(args));
       if (!result.exhausted && !result.knownRemaining) {
         throw new Error("SQL transport cannot prove result completeness");
       }
@@ -2313,7 +2374,7 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
       const statementType = getSqlStatementType(sql);
       const startedAt = Date.now();
       try {
-        const rows = await runSqlWithTimeout(conn, sql, timeoutMs, `SQL execute timed out after ${timeoutMs}ms`);
+        const rows = await runSqlWithTimeout(conn, sql, timeoutMs, `SQL execute timed out after ${timeoutMs}ms`, args?.single === true, jobArg(args));
         const executionMs = Date.now() - startedAt;
         const affectedRows = inferAffectedRows(rows);
         log("info", "audit.sql.execute", {
@@ -2353,6 +2414,72 @@ export async function handleTool(ctx: McpContext, name: string, args: any): Prom
           : String(statementType).toUpperCase() === "CALL" ? await waitingJobsNotice(conn, getConnectionName(ctx, args)) : {};
         return toolError(`SQL execute failed (${safe.type})`, { ...safe, ...waiting });
       }
+    }
+    case "ibmi.sql.explain": {
+      const conn = await ctx.ensureActive(args?.connectionName);
+      const sql = String(args?.sql || "").trim().replace(/;\s*$/, "");
+      if (!sql) throw new Error("sql is required");
+      const readOnlyCheck = checkReadOnlySql(sql);
+      if (!readOnlyCheck.readOnly) throw new Error(`ibmi.sql.explain only supports read-only SQL: ${readOnlyCheck.reason}`);
+      const timeoutMs = clampNumber(args?.timeoutMs, 45000, 1000, 300000);
+      const run = args?.run === true;
+      const startedAt = Date.now();
+      const controller = new AbortController();
+      const stop = trackRunning(conn, controller);
+      try {
+        const result = await withTimeout<{ rows: Record<string, unknown>[] }>(conn.explainSQL(sql, { run, signal: controller.signal, ...(jobArg(args) ? { job: jobArg(args) } : {}) }), timeoutMs, `SQL explain timed out after ${timeoutMs}ms`).catch((err: unknown) => {
+          controller.abort();
+          throw err;
+        });
+        return json({ ok: true, ran: run, executionMs: Date.now() - startedAt, ...explainTree(result.rows) });
+      } catch (err: any) {
+        const safe = toSafeSqlError(err, sql, timeoutMs);
+        return toolError(`SQL explain failed (${safe.type})`, safe);
+      } finally {
+        stop();
+      }
+    }
+    case "ibmi.sql.jobs.open": {
+      const conn = await ctx.ensureActive(args?.connectionName);
+      const name = String(args?.name ?? "").trim();
+      if (typeof conn.openSqlJob !== "function") throw new Error("This connection cannot open more SQL jobs");
+      const settings = conn.openSqlJob(name, {
+        naming: args?.naming,
+        libraries: Array.isArray(args?.libraries) ? args.libraries.map(String) : undefined,
+        isolation: args?.isolation,
+        autoCommit: typeof args?.autoCommit === "boolean" ? args.autoCommit : undefined
+      });
+      log("info", "audit.sql.jobs.open", { connectionName: args?.connectionName || ctx.activeName, name, settings });
+      return json({ ok: true, name, settings });
+    }
+    case "ibmi.sql.jobs.list": {
+      const conn = await ctx.ensureActive(args?.connectionName);
+      return json({ ok: true, jobs: typeof conn.listSqlJobs === "function" ? conn.listSqlJobs() : [] });
+    }
+    case "ibmi.sql.jobs.close": {
+      const conn = await ctx.ensureActive(args?.connectionName);
+      const name = String(args?.name ?? "").trim();
+      const closed = typeof conn.closeSqlJob === "function" ? await conn.closeSqlJob(name) : false;
+      log("info", "audit.sql.jobs.close", { connectionName: args?.connectionName || ctx.activeName, name, closed });
+      return json({ ok: true, name, closed });
+    }
+    case "ibmi.sql.trace": {
+      const conn = await ctx.ensureActive(args?.connectionName);
+      const level = args?.level === undefined ? undefined : String(args.level).toUpperCase();
+      if (level !== undefined && !["OFF", "ON", "ERRORS", "DATASTREAM"].includes(level)) throw new Error("level is one of OFF, ON, ERRORS, DATASTREAM");
+      if (typeof conn.traceSQL !== "function") throw new Error("This connection cannot trace its SQL job");
+      const trace = await withTimeout<{ data: string }>(conn.traceSQL({ level: level as any, job: jobArg(args) }), 60000, "Reading the SQL trace timed out");
+      // The newest end is what is asked about; a long trace is cut from the front.
+      const most = 200000;
+      const data = trace.data.length > most ? trace.data.slice(trace.data.length - most) : trace.data;
+      return json({ ok: true, ...(level ? { level } : {}), truncated: data.length < trace.data.length, data });
+    }
+    case "ibmi.sql.cancel": {
+      const conn = await ctx.ensureActive(args?.connectionName);
+      const running = [...(runningSql.get(conn) ?? [])];
+      for (const controller of running) controller.abort();
+      log("info", "audit.sql.cancel", { connectionName: args?.connectionName || ctx.activeName, cancelled: running.length });
+      return json({ ok: true, cancelled: running.length });
     }
     case "ibmi.cl.run": {
       const conn = await ctx.ensureActive(args?.connectionName);
@@ -4663,41 +4790,133 @@ export function clampNumber(value: unknown, fallback: number, min: number, max: 
  * signal asks the client to cancel the statement in its persistent SQL job, so
  * it does not keep running on the IBM i.
  */
-async function runBoundedSqlWithTimeout(conn: any, sql: string, rowLimit: number, timeoutMs: number) {
+/** The SQL job a call names, if it names one. */
+function jobArg(args: any): string | undefined {
+  const job = typeof args?.job === "string" ? args.job.trim() : "";
+  return job || undefined;
+}
+
+async function runBoundedSqlWithTimeout(conn: any, sql: string, rowLimit: number, timeoutMs: number, job?: string) {
   const controller = new AbortController();
+  const stop = trackRunning(conn, controller);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     if (typeof conn.querySQL !== "function") throw new Error("SQL transport cannot prove result completeness");
     return await Promise.race([
-      conn.querySQL(sql, { rowLimit, signal: controller.signal }),
+      conn.querySQL(sql, { rowLimit, signal: controller.signal, ...(job ? { job } : {}) }),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
-          controller.abort();
+          // The time limit is said first: the abort beside it would otherwise be told as a cancel.
           reject(new Error("SQL query timed out after " + timeoutMs + "ms"));
+          controller.abort();
         }, timeoutMs);
+      }),
+      // Stopped by ibmi.sql.cancel.
+      new Promise<never>((_, reject) => {
+        controller.signal.addEventListener("abort", () => reject(new Error("SQL statement cancelled")), { once: true });
       }),
     ]);
   } finally {
+    stop();
     if (timer) clearTimeout(timer);
   }
 }
 
-async function runSqlWithTimeout(conn: any, sql: string, timeoutMs: number, timeoutMessage: string): Promise<any[]> {
+/** The SQL calls running on each connection now, so ibmi.sql.cancel can stop them. */
+const runningSql = new WeakMap<object, Set<AbortController>>();
+
+/** Lists a running SQL call under its connection; the function returned takes it off the list. */
+function trackRunning(conn: any, controller: AbortController): () => void {
+  if (!conn || typeof conn !== "object") return () => undefined;
+  let set = runningSql.get(conn);
+  if (!set) runningSql.set(conn, (set = new Set()));
+  set.add(controller);
+  return () => { set!.delete(controller); };
+}
+
+async function runSqlWithTimeout(conn: any, sql: string, timeoutMs: number, timeoutMessage: string, single = false, job?: string): Promise<any[]> {
   const controller = new AbortController();
+  const stop = trackRunning(conn, controller);
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      conn.runSQL(sql, { signal: controller.signal }),
+      conn.runSQL(sql, { signal: controller.signal, ...(single ? { single: true } : {}), ...(job ? { job } : {}) }),
       new Promise<any[]>((_, reject) => {
         timeoutHandle = setTimeout(() => {
-          controller.abort();
+          // The time limit is said first: the abort beside it would otherwise be told as a cancel.
           reject(new Error(timeoutMessage));
+          controller.abort();
         }, timeoutMs);
+      }),
+      // Stopped by ibmi.sql.cancel: the call ends now; the statement is cancelled on the IBM i behind it.
+      new Promise<any[]>((_, reject) => {
+        controller.signal.addEventListener("abort", () => reject(new Error("SQL statement cancelled")), { once: true });
       })
     ]);
   } finally {
+    stop();
     if (timeoutHandle) clearTimeout(timeoutHandle);
   }
+}
+
+/**
+ * Visual Explain rows as a tree. Each row is one attribute of one step (IFA_ICON is the step's number):
+ * column type 10 names the step, 12 names a step under it, 111 is a heading; the rest are its attributes.
+ * Rows of context type 23 describe an index the database advises.
+ */
+export function explainTree(rows: Record<string, unknown>[]) {
+  type Node = { id: number; title: string; object?: string; attributes: Array<{ title: string; value?: string | number; heading?: boolean }>; childIds: number[]; children: Node[] };
+  const nodes = new Map<number, Node>();
+  const advised: string[][] = [];
+  const text = (v: unknown) => (typeof v === "string" ? v.trim() : v === null || v === undefined ? "" : String(v));
+  let long = "";
+  let lastAdvised = -1;
+  for (const row of rows) {
+    const id = Number(row.IFA_ICON);
+    if (!Number.isFinite(id)) continue;
+    let node = nodes.get(id);
+    if (!node) nodes.set(id, (node = { id, title: "", attributes: [], childIds: [], children: [] }));
+    const heading = text(row.IFA_COLHDG);
+    if (heading === "BEGIN DELTA ATTRIBUTES") continue;
+    const out = text(row.IFA_TYPOUT);
+    if (out === "X") { long += typeof row.IFA_CHROUT === "string" ? row.IFA_CHROUT : ""; continue; }
+    if (out === "I" || out === "Y") continue;
+    let value: string | number = out === "N" ? Number(row.IFA_NUMOUT) : out === "D" ? text(row.IFA_DBLBYT) : (long + (typeof row.IFA_CHROUT === "string" ? row.IFA_CHROUT : "")).trim();
+    long = "";
+    if (typeof value === "number" && !Number.isFinite(value)) value = "";
+    const type = Number(row.IFA_COLTYP);
+    if (!heading) continue;
+    if (type === 10) node.title = String(value);
+    else if (type === 12) node.childIds.push(Number(value));
+    else if (type === 111) node.attributes.push({ title: heading, heading: true });
+    else if (value !== "") {
+      const was = node.attributes.find(a => a.title === heading && !a.heading);
+      if (was) was.value = value; else node.attributes.push({ title: heading, value });
+      const flag = text(row.IFA_IFLAG);
+      if (flag === "1") node.object = `${value}${node.object ? `/${node.object}` : ""}`;
+      else if (flag === "2") node.object = `${node.object ? `${node.object}/` : ""}${value}`;
+      if (Number(row.IFA_CTXTYP) === 23) {
+        const order = Number(row.IFA_CTXORD);
+        if (advised.length === 0 || order <= lastAdvised) advised.push([]);
+        lastAdvised = order;
+        advised[advised.length - 1].push(`${heading}: ${value}`);
+      }
+    }
+  }
+  const under = new Set<number>();
+  for (const node of nodes.values()) {
+    for (const child of node.childIds) {
+      const found = nodes.get(child);
+      if (found && found !== node) { node.children.push(found); under.add(child); }
+    }
+  }
+  const top = [...nodes.values()].filter(n => !under.has(n.id)).sort((a, b) => a.id - b.id)[0];
+  const plain = (n: Node, seen: Set<number>): any => {
+    if (seen.has(n.id)) return { id: n.id, title: n.title, attributes: [], children: [] };
+    seen.add(n.id);
+    return { id: n.id, title: n.title, ...(n.object ? { object: n.object } : {}), attributes: n.attributes, children: n.children.map(c => plain(c, seen)) };
+  };
+  return { steps: nodes.size, plan: top ? plain(top, new Set()) : null, advisedIndexes: advised };
 }
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, timeoutMessage: string): Promise<T> {

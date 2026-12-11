@@ -149,11 +149,20 @@ The documentation catalog is also exposed through MCP resources: `ibmi-docs://ca
 ## SQL / CL
 - `ibmi.sql.query`
 - `ibmi.sql.execute`
+- `ibmi.sql.explain`
+- `ibmi.sql.cancel`
+- `ibmi.sql.jobs.open`
+- `ibmi.sql.jobs.list`
+- `ibmi.sql.jobs.close`
+- `ibmi.sql.trace`
 - `ibmi.cl.run`
 
 ### SQL / CL Notes
 - `ibmi.sql.query` supports cursor paging (`cursor`), `pageSize`, `maxRows`, `timeoutMs`, and optional `includeMetadata`.
 - `ibmi.sql.execute` asks the user before writes under the guarded policy and supports optional `timeoutMs`.
+- `ibmi.sql.execute` cuts its text into statements at semicolons. For one statement that holds semicolons of its own (`CREATE PROCEDURE`, `CREATE FUNCTION` or `CREATE TRIGGER` with a `BEGIN ... END` body, a compound statement) pass `single: true`: the text is sent to the database whole, without its comments and its own last semicolon. The policy checks read the text the same way with or without it. `single` needs the persistent SQL job (Mapepire); under QZDFMDB2 it is ignored.
+- `ibmi.sql.jobs.open` (`name`, and optionally `naming`, `libraries`, `isolation`, `autoCommit`) opens an SQL job beside the connection's own; `ibmi.sql.jobs.list` shows them and `ibmi.sql.jobs.close` ends one. Pass `job: "<name>"` to `ibmi.sql.query`, `ibmi.sql.execute` or `ibmi.sql.explain` to run there. The job has its own library list and QTEMP. With `autoCommit: false` its changes wait for `COMMIT` or `ROLLBACK`, and the files changed must be journaled.
+- `ibmi.sql.trace` (`level`: `OFF`, `ON`, `ERRORS` or `DATASTREAM`; optional `job`) sets what the SQL server traces of a job and returns the trace so far. Without `level` it only reads. A shared Mapepire service does not give out its trace.
 - `ibmi.cl.run` supports `ile`, `qsh`, or `pase` execution with optional `timeoutMs`.
 - Tool responses include structured envelopes (`structuredContent`) for machine-safe agent parsing.
 

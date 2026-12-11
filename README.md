@@ -2,6 +2,16 @@
 
 `mcp-for-i` is a local MCP server + control plane for IBM i workflows. It provides secure connection onboarding, keychain-backed credentials, cross-platform runtime update controls, and IBM i tools for agent-driven operations.
 
+## Documentation
+
+The full documentation (guides for every area and a reference of every tool and parameter) is a static site built from this repository:
+
+```bash
+npm run docs:build
+```
+
+It writes `site/`; open `site/index.html`. The tool reference is generated from the tools the server registers, with the words in `docs-src/tools/*.json` and the guides in `docs-src/guides/*.md`. `npm run docs:check` fails when a tool or a parameter has no description or a link leads nowhere.
+
 ## Install
 
 The npm package name is `mcp-for-i`.
@@ -266,3 +276,7 @@ Source-date reads use an ephemeral `QTEMP` alias in the same database job. If th
 - Skills repo: [ashishthomas2202/mcp-for-i-skills](https://github.com/ashishthomas2202/mcp-for-i-skills)
 - Docs: `docs/`
 - Full capability guide: `docs/capabilities.md`
+
+## License
+
+MIT. See [LICENSE](LICENSE).

@@ -40,6 +40,8 @@ const READ_ONLY = new Set([
   "ibmi.debug.status",
   "ibmi.deploy.compare",
   "ibmi.sql.query",
+  "ibmi.sql.explain",
+  "ibmi.sql.jobs.list",
   "ibmi.diagnostics.parseEvfevent",
   "ibmi.joblog.get",
   "ibmi.spool.list",

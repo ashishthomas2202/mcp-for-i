@@ -1,0 +1,299 @@
+{
+  "ibmi.tn5250.connect": {
+    "summary": "Open a real 5250 green-screen session to the saved connection's host and return the first screen.",
+    "details": "Uses the built-in TN5250 client: nothing is installed on the IBM i. The host is the saved connection's host. The port and TLS come from the `tn5250Port` and `tn5250Tls` settings (connection settings first, then global settings): port 23 by default, 992 when TLS is on, and TLS is on by default when the port is 992.\n\nIf the session asked for is already open, it is not opened again: the current screen comes back with `reused: true`.\n\nSessions: leave `session` out for the connection's first session. Pass `session: \"new\"` to open one more under the first free name (`2`, `3`, ...), or your own name to open or reuse that one. Each session is its own interactive job on the IBM i.\n\nSign-on: `signOn: true` signs on with the connection's stored user and password. The password is never a tool argument. Over TLS the credentials are offered in the telnet negotiation (RFC 4777 auto sign-on); if a sign-on screen still shows, or on plain telnet, the user and password fields are filled and Enter is pressed. On plain telnet the password travels unencrypted, as with any 5250 emulator.\n\nApproval and policy: without `signOn` the call only opens the screen and passes no write check. With `signOn` it is checked as the `tn5250.signOn` operation: refused when the connection is in read-only mode or uses the `read-only` policy profile, and it asks the person first only if `tn5250.signOn` is listed in `requireApprovalFor` (it is not by default).\n\nTLS certificates: a certificate that a trusted authority issued for the host name is accepted. Any other (such as a self-signed IBM i certificate) is trusted on first use and pinned in `known_tls_certs.json` in the mcp-for-i config folder; a different certificate later is refused until accepted with `MCP_FOR_I_ACCEPT_NEW_TLSCERT` or the entry is removed.\n\nThe first connect also starts the live view page on this computer (see the 5250 guide), unless the `tn5250LiveView` setting is false.",
+    "params": {
+      "connectionName": "Saved connection name. Defaults to the active connection.",
+      "session": "Which session on the connection. Leave out for the first session; `\"new\"` opens one more; any other name (up to 16 letters, digits, `-` or `_`, starting with a letter or digit) opens or reuses that session.",
+      "port": "Telnet port, 1 to 65535. Overrides the `tn5250Port` setting.",
+      "tls": "Use TLS. Overrides the `tn5250Tls` setting. When neither is set, TLS is used only on port 992.",
+      "signOn": "Sign on with the connection's stored user and password. Default false. Fails when the connection has no stored password.",
+      "deviceName": "Virtual device name to request, 1 to 10 characters, upper-cased. Without it the first session uses the `tn5250DeviceName` setting, if any; named sessions never use that setting, since two sessions cannot share one device.",
+      "screenSize": "`24x80` (default, announced as IBM-3179-2) or `27x132` (announced as IBM-3477-FC).",
+      "ccsid": "Single-byte EBCDIC code page for the screen text. Default: the `tn5250Ccsid` setting, else 37. Supported: 37, 273, 277, 278, 280, 284, 285, 297, 500, 871, 1047, 1140 to 1149.",
+      "timeoutMs": "How long to wait for the connection and for the first screen to settle, in milliseconds. Default 20000, range 1000 to 120000.",
+      "approve": "Only counts when the connection's `approvalMode` is `\"agent\"`: then `true` approves `signOn` if it needs approval. Ignored in the default prompt mode (the person is asked) and in host mode."
+    },
+    "returns": "The screen (see ibmi.tn5250.readScreen) plus `settled` (whether the host finished drawing and unlocked the keyboard in time). With `signOn` it adds `signOn.method` (`telnet-environment` or `sign-on-screen`) and `signOn.stillOnSignOnScreen`. Every screen result has `session` (for named sessions), `sessionKey` and `liveViewUrl`.",
+    "example": {
+      "ask": "Open a green screen on DEV400 and sign me on.",
+      "arguments": { "connectionName": "DEV400", "signOn": true },
+      "result": "{\n  \"connectionName\": \"DEV400\", \"sessionKey\": \"DEV400\",\n  \"host\": \"dev400.example.com\", \"port\": 992, \"tls\": true,\n  \"connected\": true, \"settled\": true,\n  \"liveViewUrl\": \"http://127.0.0.1:3981/?t=...&s=DEV400\",\n  \"text\": [\"MAIN                    IBM i Main Menu\", \"...\"],\n  \"signOn\": { \"method\": \"telnet-environment\", \"stillOnSignOnScreen\": false }\n}"
+    },
+    "notes": [
+      "Auto sign-on over TLS also needs the IBM i `QRMTSIGN` system value to allow remote sign-on; otherwise the sign-on screen is filled instead.",
+      "Sessions live in the MCP server process: they end when the server stops, and each MCP client that starts its own server has its own sessions.",
+      "ibmi.disconnect closes every 5250 session of the connection."
+    ],
+    "related": ["ibmi.tn5250.readScreen", "ibmi.tn5250.sendKeys", "ibmi.tn5250.disconnect"]
+  },
+  "ibmi.tn5250.readScreen": {
+    "summary": "Read the current 5250 screen: its text rows, cursor, keyboard state and input fields.",
+    "details": "Reads the screen as this server holds it; nothing is sent to the IBM i. Only reads, so it is allowed on read-only connections.\n\nEach field has an `id` such as `r6c53` (row 6, column 53), an `index`, `row`, `col`, `length`, a `label` taken from the text to its left, and the flags `protected`, `hidden`, `modified`, `numeric` and `commandLine` (an input field labelled `===>`).\n\nHidden (non-display, password-style) fields never return their content: they carry `hasValue` instead of `value`, and their positions are blank in `text`.",
+    "params": {
+      "connectionName": "Saved connection name. Defaults to the active connection.",
+      "session": "Which session on the connection. Leave out for the first session; otherwise the name that ibmi.tn5250.connect returned."
+    },
+    "returns": "`text` (one string per row), `rows`, `cols`, `cursor` (`row`, `col`), `keyboardLocked`, `inputInhibited` with `errorLine` when an error message blocks input, `messageWaiting`, `insertMode`, `fields`, `connected`, `lastKey`, `lastActor` (`agent` or `person`), `personTyping` while the person is typing in the live view, `liveViewUrl` and any data-stream `warnings`.",
+    "example": {
+      "ask": "What is on the green screen now?",
+      "arguments": { "connectionName": "DEV400" },
+      "result": "{\n  \"rows\": 24, \"cols\": 80, \"cursor\": { \"row\": 20, \"col\": 7 },\n  \"keyboardLocked\": false, \"inputInhibited\": false,\n  \"text\": [\"MAIN                    IBM i Main Menu\", \"...\"],\n  \"fields\": [{ \"id\": \"r20c7\", \"index\": 1, \"row\": 20, \"col\": 7, \"length\": 153,\n    \"label\": \"===>\", \"protected\": false, \"hidden\": false, \"commandLine\": true, \"value\": \"\" }]\n}"
+    },
+    "notes": [
+      "The call fails if no session is open; the error lists the sessions that are open on the connection."
+    ],
+    "related": ["ibmi.tn5250.snapshot", "ibmi.tn5250.waitFor", "ibmi.tn5250.setField"]
+  },
+  "ibmi.tn5250.setField": {
+    "summary": "Fill one input field on the local screen; nothing goes to the IBM i until a key such as Enter is pressed.",
+    "details": "Name the field by `fieldId` (an id from readScreen such as `r6c53`, its 1-based index, or `\"command\"` for the `===>` command line) or by `row` and `col` of any position inside it. The whole field is replaced with `value`.\n\nThe call is refused when the field is protected, when the value is longer than the field, or when a numeric field gets anything but digits, blanks, `+`, `-`, `.` or `,`. Monocase fields are upper-cased. If an error message has inhibited input, Reset is applied first.\n\n`useStoredPassword: true` fills a hidden (non-display) field with the connection's stored password, for example a re-sign-on prompt. The password never appears in the arguments, the result, the server log or the audit record.\n\nThis only changes the local copy of the screen, so it passes no write check and works on read-only connections. While the person is typing in the live view, the call is refused for about 4 seconds.",
+    "params": {
+      "connectionName": "Saved connection name. Defaults to the active connection.",
+      "session": "Which session on the connection. Leave out for the first session.",
+      "fieldId": "Field id from readScreen (for example `r6c53`), its 1-based index, or `command` for a recognised `===>` command line. Use this or `row` and `col`.",
+      "row": "1-based row of any position in the field. Used with `col` when `fieldId` is not given.",
+      "col": "1-based column of any position in the field. Used with `row` when `fieldId` is not given.",
+      "value": "The text to put in the field. Required unless `useStoredPassword` is true.",
+      "useStoredPassword": "Fill a hidden field with the connection's stored password instead of `value`. Refused on a field that is not hidden."
+    },
+    "returns": "The updated screen, in the same shape as ibmi.tn5250.readScreen.",
+    "example": {
+      "ask": "Put WRKACTJOB on the command line.",
+      "arguments": { "connectionName": "DEV400", "fieldId": "command", "value": "WRKACTJOB" }
+    },
+    "notes": [
+      "Text written into a hidden field is replaced by a redaction marker in the server log and the audit record."
+    ],
+    "related": ["ibmi.tn5250.sendKeys", "ibmi.tn5250.readScreen"]
+  },
+  "ibmi.tn5250.sendKeys": {
+    "summary": "Type text at the cursor and press keys, then wait for the IBM i to answer.",
+    "details": "Order of work: move the cursor (`cursorRow`, `cursorCol`), type `text` at the cursor, press the local keys, then press at most one host key, which must come last.\n\nLocal keys change only the local screen: `Tab`, `BackTab` (also `Shift+Tab`), `Home`, `End`, `Reset`, `EraseEOF`, `EraseInput`, `FieldExit`, `Field+`, `Field-`, `Dup`, `Insert`, `Delete`, `Up`, `Down`, `Left` (also `Backspace`), `Right`, `NewLine`. Add `*N` to repeat one local key, 1 to 200 times (`Down*3`).\n\nHost keys send the screen to the IBM i: `Enter`, `F1` to `F24`, `PageUp` (Roll Down), `PageDown` (Roll Up), `Clear`, `Help`, `Print`, `RecordBackspace`, `Attn`, `SysReq`. As in IBM emulators, `Esc` is Attn and `Shift+Esc` is SysReq. Key names are not case-sensitive; separate them with spaces or commas.\n\nWrite checks for a host key: refused when the connection is in read-only mode or uses the `read-only` policy profile. If a recognised `===>` command line holds text and the key sends data (anything but Clear, Help, Print and RecordBackspace), that text is checked as `cl.run`: the command allow and deny lists apply, and under the default guarded policy the person is asked to approve it. Any other host key is checked as `tn5250.sendKeys`, which asks the person only if that operation is listed in `requireApprovalFor`. Commands reached through menu options, prompts or programs are not seen by these checks.\n\nAfter a host key it waits for the keyboard to unlock and the screen to stop changing. A host key is refused while the keyboard is locked (except Attn and SysReq). If an error message has inhibited input, Reset is applied first and the result has `autoReset: true`. If Attn or SysReq gets no answer within `tn5250AttnWaitMs` (default 2000 ms), the keyboard is unlocked again and the result has a `note`.\n\nWhile the person is typing in the live view, the call is refused for about 4 seconds.",
+    "params": {
+      "connectionName": "Saved connection name. Defaults to the active connection.",
+      "session": "Which session on the connection. Leave out for the first session.",
+      "text": "Text typed at the cursor before the keys. The cursor must be in an input field, and the text must fit in the field from the cursor.",
+      "keys": "Space- or comma-separated key names, for example `Enter`, `F3`, `Tab Tab Enter` or `Down*3 Enter`. At most one host key, and it must be last. `keys` or `text` is required.",
+      "cursorRow": "Move the cursor to this 1-based row before typing.",
+      "cursorCol": "Move the cursor to this 1-based column before typing.",
+      "timeoutMs": "How long to wait for the IBM i after a host key, in milliseconds. Default 30000, range 250 to 300000.",
+      "approve": "Only counts when the connection's `approvalMode` is `\"agent\"`: then `true` approves a key press that needs approval. Ignored in the default prompt mode (the person is asked) and in host mode."
+    },
+    "returns": "The new screen (same shape as ibmi.tn5250.readScreen), plus `sent` (the host key pressed) and `settled` (true when the keyboard unlocked in time), and `note` or `autoReset` when they apply.",
+    "example": {
+      "ask": "Press Enter to run the command.",
+      "arguments": { "connectionName": "DEV400", "keys": "Enter" },
+      "result": "{\n  \"sent\": \"ENTER\", \"settled\": true,\n  \"text\": [\"                        Work with Active Jobs                 DEV400\", \"...\"]\n}"
+    },
+    "notes": [
+      "Text typed into a hidden field is replaced by a redaction marker in the server log and the audit record.",
+      "settled false means the host had not finished; call ibmi.tn5250.waitFor before the next key."
+    ],
+    "related": ["ibmi.tn5250.setField", "ibmi.tn5250.waitFor", "ibmi.tn5250.click"]
+  },
+  "ibmi.tn5250.click": {
+    "summary": "Click on the 5250 screen the way an emulator mouse does.",
+    "details": "A click moves the cursor to `row` and `col`. A click on a function-key legend such as `F3=Exit` presses that key, and a click on `More...` presses PageDown, unless `hotspots` is false. `doubleClick: true` moves the cursor and presses Enter.\n\nA click that only moves the cursor changes the local screen and passes no write check. A click that presses a key goes through the same checks as ibmi.tn5250.sendKeys: refused on read-only connections, command-line text checked as `cl.run`, approval as configured.",
+    "params": {
+      "connectionName": "Saved connection name. Defaults to the active connection.",
+      "session": "Which session on the connection. Leave out for the first session.",
+      "row": "1-based row. Required.",
+      "col": "1-based column. Required.",
+      "doubleClick": "Move the cursor and press Enter. Default false.",
+      "hotspots": "Press the key named by a function-key legend (or PageDown for `More...`) under the click. Default true.",
+      "timeoutMs": "How long to wait for the IBM i when the click presses a key, in milliseconds. Default 30000, range 250 to 300000.",
+      "approve": "Only counts when the connection's `approvalMode` is `\"agent\"`: then `true` approves a key press that needs approval."
+    },
+    "returns": "The screen after the click (same shape as ibmi.tn5250.readScreen); when a key was pressed, also `sent` and `settled`.",
+    "example": {
+      "ask": "Click F3=Exit at the bottom of the screen.",
+      "arguments": { "connectionName": "DEV400", "row": 23, "col": 2 }
+    },
+    "related": ["ibmi.tn5250.sendKeys", "ibmi.tn5250.readScreen"]
+  },
+  "ibmi.tn5250.waitFor": {
+    "summary": "Wait until given text appears on the screen, or until the keyboard unlocks.",
+    "details": "Use it after a key press that left `settled: false`, or when a program takes a while to show its screen. The text match is case-insensitive and looks at every row. With no `text` it waits for the keyboard to unlock. An error message that inhibits input also counts as unlocked, because the host is waiting for the operator.\n\nOnly reads; allowed on read-only connections.",
+    "params": {
+      "connectionName": "Saved connection name. Defaults to the active connection.",
+      "session": "Which session on the connection. Leave out for the first session.",
+      "text": "Case-insensitive text to look for on any row.",
+      "keyboardUnlocked": "Also require the keyboard to be unlocked. Default true when `text` is empty, false otherwise.",
+      "timeoutMs": "How long to wait, in milliseconds. Default 5000, range 100 to 300000."
+    },
+    "returns": "`matched` (true when the condition held before the timeout), the `text`, `keyboardUnlocked` and `timeoutMs` used, and `screen` with the current screen.",
+    "example": {
+      "ask": "Wait for the Work with Active Jobs screen.",
+      "arguments": { "connectionName": "DEV400", "text": "Work with Active Jobs", "timeoutMs": 15000 },
+      "result": "{ \"matched\": true, \"text\": \"Work with Active Jobs\", \"keyboardUnlocked\": false, \"timeoutMs\": 15000, \"screen\": { \"...\": \"...\" } }"
+    },
+    "notes": [
+      "matched false is not an error: read the screen to see what the host shows instead."
+    ],
+    "related": ["ibmi.tn5250.sendKeys", "ibmi.tn5250.readScreen"]
+  },
+  "ibmi.tn5250.snapshot": {
+    "summary": "Capture the screen as plain text plus the structured screen.",
+    "details": "The same data as ibmi.tn5250.readScreen, with the rows also joined into one text block and a capture time. Hidden fields are blank. Useful for putting a screen into a report or comparing two screens. Only reads.",
+    "params": {
+      "connectionName": "Saved connection name. Defaults to the active connection.",
+      "session": "Which session on the connection. Leave out for the first session."
+    },
+    "returns": "`capturedAt`, `connectionName`, `session` (for named sessions), `plainText` (all rows joined by new lines) and `screen` (the readScreen shape).",
+    "example": {
+      "ask": "Take a snapshot of the screen for my notes.",
+      "arguments": { "connectionName": "DEV400" }
+    },
+    "related": ["ibmi.tn5250.readScreen"]
+  },
+  "ibmi.tn5250.disconnect": {
+    "summary": "Close a 5250 session.",
+    "details": "Closes the telnet connection of the named session (or the first session). Closing a signed-on session leaves its interactive job disconnected on the IBM i; when this session signed on and its device name is known, the server then looks for the signed-on user's own disconnected job on that device (`QSYS2.ACTIVE_JOB_INFO`, status `DSC`) and ends it with `ENDJOB OPTION(*IMMED)`. This is best effort; otherwise the system ends the job as the device and the `QDSCJOBITV` system value say.\n\nTo leave the application cleanly, sign off first (`SIGNOFF` on a command line, or the menu option) and then disconnect.",
+    "params": {
+      "connectionName": "Saved connection name. Defaults to the active connection.",
+      "session": "Which session to close. Leave out for the first session."
+    },
+    "returns": "`disconnected` (false when no such session was open), `connectionName`, `session`, `sessionKey`, and `endedJob` when a disconnected job was ended.",
+    "example": {
+      "ask": "Close the green-screen session.",
+      "arguments": { "connectionName": "DEV400" },
+      "result": "{ \"disconnected\": true, \"connectionName\": \"DEV400\", \"sessionKey\": \"DEV400\", \"endedJob\": \"123456/DEVUSER/QPADEV0001\" }"
+    },
+    "notes": [
+      "ibmi.disconnect closes all 5250 sessions of the connection, but does not look for their disconnected jobs."
+    ],
+    "related": ["ibmi.tn5250.connect", "ibmi.disconnect"]
+  },
+  "ibmi.debug.status": {
+    "summary": "Check whether the IBM i Debug Service is listening on its port.",
+    "details": "Runs one SQL query on `QSYS2.NETSTAT_JOB_INFO` for a listener on the connection's debug port: the `debugPort` connection setting, default 8005. Only reads; allowed on read-only connections.\n\nFor a fuller picture (installed level, certificate, network, program debug data) use ibmi.debug.ready.",
+    "params": {
+      "connectionName": "Saved connection name. Defaults to the active connection."
+    },
+    "returns": "`running`, `port`, and `job` (the job that holds the port) when it is running.",
+    "example": {
+      "ask": "Is the debug service running on DEV400?",
+      "arguments": { "connectionName": "DEV400" },
+      "result": "{ \"running\": true, \"port\": 8005, \"job\": \"123456/QDBGSRV/QDBGSRV\" }"
+    },
+    "notes": [
+      "It only finds a listener on the IPv4 any-address (0.0.0.0); ibmi.debug.ready also accepts an IPv6 listener."
+    ],
+    "related": ["ibmi.debug.ready", "ibmi.debug.startService"]
+  },
+  "ibmi.debug.startService": {
+    "summary": "Start the IBM i Debug Service by submitting its start script as a batch job.",
+    "details": "Runs, through QShell:\n\n`SBMJOB JOB(QDBGSRV) JOBQ(QSYS/QUSRNOMAX) JOBD(QSYS/QSYSJOBD) OUTQ(QUSRSYS/QDBGSRV) USER(QDBGSRV) CMD(QSH CMD('/QIBM/ProdData/IBMiDebugService/bin/startDebugService.sh'))`\n\nThe call returns when the job is submitted, not when the service is up: check with ibmi.debug.status or ibmi.debug.ready a little later. The connection's user needs authority to submit a job under the `QDBGSRV` profile.\n\nChecked as the `qsys.write` operation: refused in read-only mode and under the `read-only` profile. Under the default guarded policy the person is asked to approve it. With `approvalMode: \"host\"` it is routine and the client's own approval covers it.",
+    "params": {
+      "connectionName": "Saved connection name. Defaults to the active connection.",
+      "approve": "Only counts when the connection's `approvalMode` is `\"agent\"`: then `true` approves the start. Ignored in the default prompt mode and in host mode."
+    },
+    "returns": "`ok` and the command's `code`, `stdout` and `stderr`. A failed submit comes back as a tool error with the first line of the message.",
+    "example": {
+      "ask": "Start the debug service on DEV400.",
+      "arguments": { "connectionName": "DEV400" }
+    },
+    "related": ["ibmi.debug.status", "ibmi.debug.ready", "ibmi.debug.stopService"]
+  },
+  "ibmi.debug.stopService": {
+    "summary": "Stop the IBM i Debug Service.",
+    "details": "Runs `/QIBM/ProdData/IBMiDebugService/bin/stopDebugService.sh` in the connection's shell. Stopping it ends debug sessions that other people may be using.\n\nChecked as the `debug.end` operation (under `qsys.write`): refused in read-only mode and under the `read-only` profile. Under the default guarded policy the person is asked to approve it. With `approvalMode: \"host\"` it always asks the person, because `debug.end` is in the default `alwaysConfirm` list.",
+    "params": {
+      "connectionName": "Saved connection name. Defaults to the active connection.",
+      "approve": "Only counts when the connection's `approvalMode` is `\"agent\"`: then `true` approves the stop. Ignored in the default prompt mode and in host mode."
+    },
+    "returns": "`ok` and the command's `code`, `stdout` and `stderr`. A failure comes back as a tool error.",
+    "example": {
+      "ask": "Stop the debug service on DEV400.",
+      "arguments": { "connectionName": "DEV400" }
+    },
+    "related": ["ibmi.debug.startService", "ibmi.debug.status"]
+  },
+  "ibmi.debug.ready": {
+    "summary": "Check whether programs on this system can be debugged from this computer, and what is in the way.",
+    "details": "Runs a list of checks and says, for each one that fails, what to do and who does it (`you` or `administrator`). It only looks and starts nothing. Checks:\n\n- **installed**: reads `/QIBM/ProdData/IBMiDebugService/package.json`; version 3 or later is needed.\n- **running**: a listener on the debug port (`debugPort` setting, default 8005), from `QSYS2.NETSTAT_JOB_INFO`.\n- **debugServer**: a listener on port 3825 (the debug server started by `STRDBGSVR`).\n- **sepDaemon**: a listener on the service entry point port (`debugSepPort` setting, default 8008). Reported but never blocking.\n- **certificate**: reads `debug_service.crt` from the service's certs folder under `/QIBM/UserData`, and checks it is in date and issued for the host name this connection uses.\n- **reachable**: one TLS handshake from this computer to the debug port, nothing sent after it. Skipped with `checkNetwork: false`.\n- **password**: whether the connection has a stored password (the Debug Service needs one; a key-only connection fails this).\n- **program** and **sourceCurrent**: when `library` and `program` are given, whether its ILE modules have debug data (`QSYS2.BOUND_MODULE_INFO`) and whether the source changed since the compile.\n\nNot checked: authority to `STRDBG`/`STRSRVJOB` and to the program. Read-only; allowed on read-only connections.",
+    "params": {
+      "library": "Library of a program to check as well. Used only together with `program`.",
+      "program": "Program or service program to check for debug data. Used only together with `library`.",
+      "checkNetwork": "Try the debug port from this computer with one TLS handshake. Default true.",
+      "connectionName": "Saved connection name. Defaults to the active connection."
+    },
+    "returns": "`ready` (no blocking check failed), `summary`, `host`, `port`, `sepPort`, `serviceVersion`, `checks` (each with `id`, `title`, `ok` true/false/null, `detail`, and `fix` and `who` when it failed), `program` (modules with `debugData` and `sourceChangedSinceCompile`) when one was named, and `notes`.",
+    "example": {
+      "ask": "Can I debug MYLIB/ORDERS on DEV400 from here?",
+      "arguments": { "connectionName": "DEV400", "library": "MYLIB", "program": "ORDERS" },
+      "result": "{\n  \"ready\": false,\n  \"summary\": \"1 thing(s) to put right first: MYLIB/ORDERS can be debugged.\",\n  \"serviceVersion\": \"3.0.0\", \"port\": 8005,\n  \"checks\": [{ \"id\": \"program\", \"ok\": false, \"detail\": \"None of its modules has debug data.\",\n    \"fix\": \"Compile it with DBGVIEW(*SOURCE) (or *LIST / *ALL).\", \"who\": \"you\" }]\n}"
+    },
+    "notes": [
+      "ok null means the check could not tell, for example an OPM program that has no ILE modules to read."
+    ],
+    "related": ["ibmi.debug.status", "ibmi.workbench.open"]
+  },
+  "ibmi.workbench.open": {
+    "summary": "Get the link to the workbench page, where the person can see jobs, job logs with their diagnosis, and debug readiness.",
+    "details": "Starts, on first use, a small web server inside the MCP process on `127.0.0.1` (port 3982, or another free port) and returns a link to it. The link carries a key for this server process, works only on this computer, and stops working when the MCP server stops.\n\nThe page has two views. **Jobs**: find jobs by name, user and state, open one to see its diagnosis (the failing message, what led to it, the program and source line, where it stands now) and its job log, follow new messages of an active job, or paste a printed job log to read it. **Debug readiness**: runs ibmi.debug.ready, optionally for a library and program.\n\nThe page can only call these read-only tools: `ibmi.jobs.find`, `ibmi.jobs.log`, `ibmi.jobs.diagnose`, `ibmi.jobs.stack`, `ibmi.joblog.parse`, `ibmi.source.locateStatement` and `ibmi.debug.ready`. The connection's policy applies to them as to the agent.",
+    "params": {
+      "jobName": "Open the page on this job, as `number/user/name` (for example `123456/DEVUSER/ORDERS`).",
+      "view": "`jobs` (default) or `debug` for the readiness check.",
+      "connectionName": "Connection the page starts on. Defaults to the active connection."
+    },
+    "returns": "`url` (the link to open in a browser on this computer) and a `note` not to post the link anywhere.",
+    "example": {
+      "ask": "Show me the job you just diagnosed in the workbench.",
+      "arguments": { "connectionName": "DEV400", "jobName": "123456/DEVUSER/ORDERS" },
+      "result": "{ \"url\": \"http://127.0.0.1:3982/?t=...&c=DEV400&job=123456%2FDEVUSER%2FORDERS\", \"note\": \"Open this link in a browser on this computer. ...\" }"
+    },
+    "related": ["ibmi.debug.ready", "ibmi.jobs.diagnose", "ibmi.jobs.log"]
+  },
+  "ibmi.docs.search": {
+    "summary": "Search a curated, release-aware catalog of official IBM i documentation and the pages already cached on this computer.",
+    "details": "This does not search IBM's whole site. It scores the query words against a built-in catalog of official `https://www.ibm.com/docs/` entry pages (overview, PDF manuals, CL command finder, APIs, ILE RPG reference, and for 7.4 to 7.6 also the site map, IBM i Services catalog, security reference, query optimizer and IFS commands), plus the full text of every page opened before with ibmi.docs.open. Opening a page makes its text searchable.\n\nReleases with an IBM Docs collection: 7.2, 7.3, 7.4, 7.5, 7.6. Asking for another release gives a warning. When `releases` is empty and `connectionName` is given, the release of that system is read (`SYSIBMADM.ENV_SYS_INFO`) and used.\n\nWith the default `freshness: \"indexed\"` nothing is fetched. With `\"prefer-live\"` the best matching catalog pages (at most 5) are fetched from www.ibm.com first and cached.\n\nWhen no result has cached content, the result says so and carries `webFallback` with a suggested web query and preferred IBM domains.\n\nRead-only. It reads nothing on the IBM i except the release lookup; the only network access is to www.ibm.com.",
+    "params": {
+      "query": "Words to look for, for example `WRKACTJOB` or `QSYS2 services`. Required. Words with digits, dots or symbols (command and object names) weigh more.",
+      "connectionName": "A saved connection whose release is used when `releases` is empty.",
+      "releases": "Releases to search, for example `[\"7.5\"]` (`7.5.0` is accepted). Empty means all.",
+      "categories": "Catalog categories to keep, for example `cl`, `commands`, `rpg`, `ile`, `apis`, `sql`, `database`, `services`, `security`, `performance`, `ifs`, `manuals`, `overview`, `catalog`, `programming`, `systems-management`. Empty means all.",
+      "limit": "Results per page. Default 10, range 1 to 50.",
+      "cursor": "The `nextCursor` of a previous result, to get the next page.",
+      "freshness": "`indexed` (default): catalog and cache only, no network. `prefer-live`: fetch the best matching catalog pages first."
+    },
+    "returns": "`results`, each with `ref` (pass it to ibmi.docs.open), `title`, `release`, `topicId`, `categories`, `canonicalUrl`, `headingPath`, `excerpt`, `score`, `matchReasons`, `freshness` (`catalog`, `cached` or `stale`), `version` and `observedAt`. Also `returned`, `hasMore`, `nextCursor`, `coverage` (`sufficient`, `searchedSeeds`, `cachedDocuments`), `warnings` and, when coverage is thin, `webFallback`.",
+    "example": {
+      "ask": "Find the IBM documentation for the CL command finder on 7.5.",
+      "arguments": { "query": "CL command finder", "releases": ["7.5"] },
+      "result": "{\n  \"query\": \"CL command finder\",\n  \"results\": [{ \"ref\": \"ibmi-docs:aHR0...\", \"title\": \"IBM i 7.5 CL command finder\",\n    \"release\": \"7.5\", \"topicId\": \"language-cl-command-finder\", \"freshness\": \"catalog\" }],\n  \"coverage\": { \"sufficient\": false, \"searchedSeeds\": 40, \"cachedDocuments\": 0 },\n  \"warnings\": [\"Search used the curated official catalog; open a result to cache and search its full content.\"]\n}"
+    },
+    "notes": [
+      "More catalog entries can be added with the `MCP_FOR_I_IBM_DOCS_SEEDS` environment variable (a JSON array of title, url, release, categories, keywords).",
+      "The catalog is also published as the MCP resource `ibmi-docs://catalog`."
+    ],
+    "related": ["ibmi.docs.open"]
+  },
+  "ibmi.docs.open": {
+    "summary": "Open an official IBM documentation page, cache it, and return it as Markdown.",
+    "details": "Give a `ref` from ibmi.docs.search or any `https://www.ibm.com/docs/` URL (for example a single CL command or API page). Other hosts, `http`, an explicit port and user information are refused. Redirects are followed only within `https://www.ibm.com/docs/`, at most 3. A fetch times out after 15 seconds and pages over 12 MiB are refused. HTML is turned into Markdown (headings, lists, code, tables).\n\nCache: pages are kept in the `ibm-docs` folder of the mcp-for-i config folder (or `MCP_FOR_I_IBM_DOCS_CACHE_DIR`) for 7 days by default (`MCP_FOR_I_IBM_DOCS_CACHE_TTL_DAYS`). A fresh cached copy is returned without a fetch. An expired copy is fetched again; if that fails, the old copy is returned with `cacheStatus: \"stale\"` and a warning.\n\n`requireLive: true` (or `freshness: \"require-live\"`) skips the cache and always fetches; if the fetch fails, the call fails rather than return a cached copy.\n\nRead-only; the only network access is to www.ibm.com.",
+    "params": {
+      "ref": "A `ref` from ibmi.docs.search. Give this or `url`.",
+      "url": "An `https://www.ibm.com/docs/...` URL. Give this or `ref`.",
+      "expectedVersion": "The `version` you saw before. If the page's content has changed, the call returns `status: \"version-conflict\"` with `actualVersion` and no content.",
+      "requireLive": "Always fetch from www.ibm.com and never use the cache. Default false.",
+      "freshness": "`allow-cached` (default) or `require-live`, which does the same as `requireLive: true`.",
+      "section": "Return only the section whose heading path (for example `Parameters > Library`) contains this text, case-insensitive. Fails when no heading matches.",
+      "startLine": "First line to return, 1-based, within the section when one is chosen.",
+      "endLine": "Last line to return, within the section when one is chosen.",
+      "maxCharacters": "Most characters of content to return. Default 50000, range 1000 to 200000."
+    },
+    "returns": "`status: \"found\"`, `ref`, `title`, `release`, `topicId`, `canonicalUrl`, `headingPath`, `startLine`, `endLine`, `content` (Markdown), `version` and `checksum` (SHA-256 of the content), `observedAt`, `cacheStatus` (`hit`, `miss`, `refreshed` or `stale`), `complete` (false with `truncatedReason` when cut at `maxCharacters`), and `releaseNote` or `warnings` when they apply.",
+    "example": {
+      "ask": "Open the 7.5 CL command finder page.",
+      "arguments": { "url": "https://www.ibm.com/docs/en/i/7.5.0?topic=language-cl-command-finder", "maxCharacters": 20000 },
+      "result": "{\n  \"status\": \"found\", \"title\": \"CL command finder\", \"release\": \"7.5\",\n  \"cacheStatus\": \"miss\", \"complete\": true, \"startLine\": 1, \"endLine\": 212,\n  \"content\": \"# CL command finder\\n...\"\n}"
+    },
+    "notes": [
+      "Every page that is opened becomes searchable through ibmi.docs.search.",
+      "Topics are also readable as MCP resources (`ibmi-docs://topic/{ref}`)."
+    ],
+    "related": ["ibmi.docs.search"]
+  }
+}

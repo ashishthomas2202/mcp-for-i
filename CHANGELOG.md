@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- `ibmi.sql.execute` takes `single: true` for one statement that holds semicolons of its own: a procedure, function or trigger with a `BEGIN ... END` body, or a compound statement. The text is sent to the database whole. Without it the text is cut at every semicolon, as before, so such a statement failed with a syntax error at its first inner semicolon.
+
+- SQL jobs of your own. `ibmi.sql.jobs.open` opens a job beside the connection's own, under a name, with its own `naming` (`system` or `sql`), `libraries`, `isolation` and `autoCommit`; `ibmi.sql.jobs.list` and `ibmi.sql.jobs.close` show and end them (eight at most per connection). `ibmi.sql.query`, `ibmi.sql.execute` and `ibmi.sql.explain` take `job` to run there. Such a job starts on the system with its first statement, has its own library list and QTEMP, and is ended when the connection is closed. With `autoCommit: false` its changes wait for `COMMIT` or `ROLLBACK`, which needs the files to be journaled.
+
+- `ibmi.sql.trace` sets what the SQL server writes down of a job's requests (`OFF`, `ON`, `ERRORS`, `DATASTREAM`) and returns the trace gathered so far. A Mapepire server that runs as a shared service does not give its trace out; the tool says so.
+
+- A statement that ran out of time is reported as timed out, not as cancelled.
+
 ## 0.7.0
 
 - 5250: a connection can have more than one session. Every `ibmi.tn5250.*` tool takes an optional `session`. A connection's first session has no name, as before. `ibmi.tn5250.connect` with `session: "new"` opens one more under the first free name (`2`, `3` ...), or with a name of your own (up to 16 letters, digits, `-` or `_`); the result's `session` is the name to pass to the other tools, and `sessionKey` (`CONNECTION#name`) is what the live view's `s` parameter and `ibmi.tn5250.disconnect`'s result carry. Each session has its own live page. A device name saved for the connection (`tn5250DeviceName`) is used by its first session only. Without `session` every tool behaves as it did.
