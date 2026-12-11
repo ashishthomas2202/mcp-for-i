@@ -116,7 +116,41 @@ export interface SqlJobHandle {
    * CL request). Without it, CL runs as CALL QSYS2.QCMDEXC through run().
    */
   runCl?(command: string, options: { signal?: AbortSignal }): Promise<SqlJobClResult>;
+  /** Sets what the SQL server traces of this job (OFF, ON, ERRORS, DATASTREAM); the trace is kept in memory. */
+  trace?(level: SqlTraceLevel): Promise<void>;
+  /** The trace gathered so far. */
+  traceData?(): Promise<string>;
   close(): Promise<void>;
+}
+
+export type SqlTraceLevel = "OFF" | "ON" | "ERRORS" | "DATASTREAM";
+
+/** The settings of an SQL job opened beside the connection's own. */
+export interface SqlJobSettings {
+  /** system: LIB/FILE and the library list for unqualified names. sql: SCHEMA.TABLE and one default schema. */
+  naming?: "system" | "sql";
+  /** The job's library list (system naming), or its default schema first (SQL naming). */
+  libraries?: string[];
+  isolation?: "none" | "read uncommitted" | "read committed" | "repeatable read" | "serializable";
+  /** False: changes wait for COMMIT or ROLLBACK. Only means something with an isolation other than none. */
+  autoCommit?: boolean;
+}
+
+const ISOLATIONS = ["none", "read uncommitted", "read committed", "repeatable read", "serializable"];
+
+/** Checks an SQL job's settings and answers them as JDBC properties. */
+export function sqlJobJdbc(settings: SqlJobSettings): { settings: SqlJobSettings; jdbc: Record<string, string | string[]> } {
+  const naming = settings.naming === "sql" ? "sql" : "system";
+  const isolation = String(settings.isolation ?? "none").trim().toLowerCase();
+  if (!ISOLATIONS.includes(isolation)) throw new Error(`Unknown isolation: ${settings.isolation} (one of ${ISOLATIONS.join(", ")})`);
+  const libraries = (settings.libraries ?? []).map(l => String(l).trim().toUpperCase()).filter(Boolean);
+  for (const library of libraries) {
+    if (!/^[A-Z#@$][A-Z0-9#@$_.]{0,9}$/.test(library)) throw new Error(`Not a library name: ${library}`);
+  }
+  const autoCommit = isolation === "none" ? true : settings.autoCommit !== false;
+  const jdbc: Record<string, string | string[]> = { naming, "transaction isolation": isolation, "auto commit": String(autoCommit) };
+  if (libraries.length) jdbc.libraries = libraries;
+  return { settings: { naming, libraries, isolation: isolation as SqlJobSettings["isolation"], autoCommit }, jdbc };
 }
 
 export interface SqlJobClMessage {
@@ -185,6 +219,8 @@ export interface SqlJobOpenRequest {
   serverPath?: string;
   javaPath?: string;
   probeTimeoutMs: number;
+  /** JDBC properties of a job with settings of its own, laid over the usual ones. */
+  jdbc?: Record<string, string | string[]>;
   sendCommand: (options: CommandData) => Promise<CommandResult>;
 }
 
@@ -226,6 +262,11 @@ export interface PersistentSqlJobOptions {
   openWaitMs?: number;
   /** Library list warning from the QZDFMDB2 path, shown when that path is in use. */
   fallbackLibraryListWarning?: () => string | undefined;
+  /**
+   * A job with settings of its own: always the persistent job (there is no QZDFMDB2 stand-in for it), and its
+   * library list is the one in its JDBC properties, not the connection's.
+   */
+  own?: boolean;
 }
 
 export function normalizeSqlTransport(value: unknown): SqlTransportSetting {
@@ -283,7 +324,8 @@ export class PersistentSqlJob {
     this.factory = options.factory || mapepireJobFactory;
   }
 
-  private transport() {
+  private transport(): SqlTransportSetting {
+    if (this.options.own) return "mapepire";
     return normalizeSqlTransport(this.options.getConfig().sqlTransport);
   }
 
@@ -325,6 +367,21 @@ export class PersistentSqlJob {
       if (!handle.isAlive()) await this.discard(handle);
       throw err;
     }
+  }
+
+  /** Sets what is traced of the job. False when there is no persistent job that can trace. */
+  async setTrace(level: SqlTraceLevel): Promise<boolean> {
+    const handle = await this.acquire();
+    if (!handle?.trace) return false;
+    await this.exclusive(undefined, () => handle.trace!(level));
+    return true;
+  }
+
+  /** The trace gathered of the job so far. Undefined when there is no persistent job that can trace. */
+  async traceData(): Promise<string | undefined> {
+    const handle = await this.acquire();
+    if (!handle?.traceData) return undefined;
+    return this.exclusive(undefined, () => handle.traceData!());
   }
 
   /** True when the persistent job is open and alive. */
@@ -494,6 +551,7 @@ export class PersistentSqlJob {
    * libraries are left out and the reason is kept for the session status.
    */
   private async ensureLibraryList(handle: SqlJobHandle) {
+    if (this.options.own) return;
     const desired = desiredLibraryList(this.options.getConfig());
     const applied = this.appliedLibraryList;
     if (applied && applied.handle === handle && applied.signature === desired.signature) return;
@@ -757,7 +815,7 @@ async function openDaemonJob(mapepire: MapepireModule, request: SqlJobOpenReques
   }
   const pin = await resolveCertificatePin(request.host, request.port, request.probeTimeoutMs);
   const transport = new PinnedWebSocketTransport(pin, request.probeTimeoutMs * 2);
-  const job = new mapepire.SQLJob({ ...JDBC_OPTIONS }, transport);
+  const job = new mapepire.SQLJob({ ...JDBC_OPTIONS, ...(request.jdbc || {}) } as any, transport);
   try {
     await job.connect({ host: request.host, port: request.port, user: request.username, password: request.password }, "mcp-for-i");
   } catch (err) {
@@ -786,7 +844,7 @@ async function openSshJob(mapepire: MapepireModule, request: SqlJobOpenRequest):
         javaPath,
         startupTimeout: 60000
       }
-    }, { ...JDBC_OPTIONS });
+    }, { ...JDBC_OPTIONS, ...(request.jdbc || {}) } as any);
     try {
       await job.connect(undefined, "mcp-for-i");
     } catch (err) {
@@ -816,7 +874,7 @@ async function openSshJob(mapepire: MapepireModule, request: SqlJobOpenRequest):
       type: "connect",
       technique: "tcp",
       application: "mcp-for-i",
-      props: jdbcPropertiesString(JDBC_OPTIONS)
+      props: jdbcPropertiesString({ ...JDBC_OPTIONS, ...(request.jdbc || {}) })
     });
     if (response?.success === true) {
       if (typeof response.job === "string") job.id = response.job;
@@ -975,6 +1033,15 @@ export function wrapMapepireJob(job: any,mode: "daemon" | "ssh", connected: () =
         pending.add(reject);
         runClCommand(command).then(resolve, reject).finally(() => pending.delete(reject));
       });
+    },
+    async trace(level) {
+      const result: any = await job.setTraceConfig("IN_MEM", level);
+      if (result?.success === false) throw new Error(result?.error || "The trace level could not be set");
+    },
+    async traceData() {
+      const result: any = await job.getTraceData();
+      if (result?.success === false) throw new Error(result?.error || "The trace could not be read");
+      return String(result?.tracedata ?? "");
     },
     async close() {
       if (closed) return;

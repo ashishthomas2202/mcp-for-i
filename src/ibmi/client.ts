@@ -14,7 +14,10 @@ import {
   SqlRows,
   BoundedSqlResult,
   isQualifiedJobName,
-  normalizeMapepireMode
+  normalizeMapepireMode,
+  SqlJobSettings,
+  SqlTraceLevel,
+  sqlJobJdbc
 } from "./sqlJob.js";
 import {
   ResolvedLibraryList,
@@ -52,8 +55,13 @@ export class IBMiClient {
    */
   private fallbackLibraryList?: { signature: string; resolved: ResolvedLibraryList };
 
+  /** SQL jobs opened beside the connection's own, each with settings of its own (ibmi.sql.jobs.open). */
+  private readonly extraJobs = new Map<string, { job: PersistentSqlJob; settings: SqlJobSettings }>();
+  private readonly sqlJobFactory?: SqlJobFactory;
+
   constructor(config: ConnectionConfig, options: { sqlJobFactory?: SqlJobFactory } = {}) {
     this.config = config;
+    this.sqlJobFactory = options.sqlJobFactory;
     this.content = new IBMiContent(this);
     this.sqlJob = new PersistentSqlJob({
       getConfig: () => this.config,
@@ -132,7 +140,67 @@ export class IBMiClient {
     ]);
   }
 
+  /** Opens an SQL job beside the connection's own. It starts on the IBM i with its first statement. */
+  openSqlJob(name: string, given: SqlJobSettings): SqlJobSettings {
+    if (!/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}$/.test(name)) throw new Error("A job name is 1 to 40 letters, digits, spaces, dots, dashes or underscores");
+    if (this.extraJobs.has(name)) throw new Error(`An SQL job named ${name} is already open on this connection`);
+    if (this.extraJobs.size >= 8) throw new Error("Eight SQL jobs are open on this connection already: close one first");
+    const { settings, jdbc } = sqlJobJdbc(given);
+    const job = new PersistentSqlJob({
+      getConfig: () => this.config,
+      getOpenRequest: () => {
+        const request = this.sqlJobOpenRequest();
+        return request ? { ...request, jdbc } : undefined;
+      },
+      factory: this.sqlJobFactory,
+      cancelStatement: jobName => this.cancelSqlInJob(jobName),
+      own: true
+    });
+    this.extraJobs.set(name, { job, settings });
+    return settings;
+  }
+
+  /** Ends an SQL job opened with openSqlJob. What it had not committed is rolled back by the system. */
+  async closeSqlJob(name: string): Promise<boolean> {
+    const entry = this.extraJobs.get(name);
+    if (!entry) return false;
+    this.extraJobs.delete(name);
+    await entry.job.close().catch(() => undefined);
+    return true;
+  }
+
+  /** The SQL jobs opened beside the connection's own. */
+  listSqlJobs() {
+    return [...this.extraJobs].map(([name, entry]) => {
+      const status = entry.job.status();
+      return { name, settings: entry.settings, started: status.active === "mapepire", ...(status.jobName ? { jobName: status.jobName } : {}), running: Boolean(status.running) };
+    });
+  }
+
+  /** The connection's own SQL job, or the named one opened beside it. */
+  private sqlJobNamed(name?: string): PersistentSqlJob {
+    if (!name) return this.sqlJob;
+    const entry = this.extraJobs.get(name);
+    if (!entry) throw new Error(`No SQL job named ${name} is open on this connection`);
+    return entry.job;
+  }
+
+  /** Sets what the SQL server traces of a job, and answers the trace gathered so far. */
+  async traceSQL(options: { level?: SqlTraceLevel; job?: string } = {}): Promise<{ data: string }> {
+    const job = this.sqlJobNamed(options.job);
+    if (options.level && !(await job.setTrace(options.level))) throw new Error("Tracing needs the persistent SQL job (Mapepire), which this connection does not use");
+    const data = await job.traceData();
+    if (data === undefined) throw new Error("Tracing needs the persistent SQL job (Mapepire), which this connection does not use");
+    // A Mapepire server shared by everyone (the daemon) keeps its trace to itself: it answers this word instead.
+    if (data.trim() === "<prohibited>") {
+      throw new Error("The Mapepire server on this system does not give out its trace: it runs as a service shared by everyone. A trace can be read when the connection starts its own server over SSH (mapepireMode \"ssh\").");
+    }
+    return { data };
+  }
+
   async disconnect(): Promise<void> {
+    for (const entry of this.extraJobs.values()) await entry.job.close().catch(() => undefined);
+    this.extraJobs.clear();
     // Close the SQL job first: in single mode it runs on this SSH session.
     await this.sqlJob.close().catch(() => undefined);
     this.connection = undefined;
@@ -217,22 +285,28 @@ export class IBMiClient {
    * current library are in effect. When `signal` aborts, a statement running
    * in the persistent job is cancelled on the IBM i.
    */
-  async runSQL(statements: string, options: { signal?: AbortSignal; single?: boolean } = {}): Promise<SqlRows> {
+  async runSQL(statements: string, options: { signal?: AbortSignal; single?: boolean; job?: string } = {}): Promise<SqlRows> {
+    if (options.job) {
+      const own = await this.sqlJobNamed(options.job).runSql(statements, options);
+      if (!own) throw new Error(`SQL job ${options.job} could not be opened`);
+      return own;
+    }
     const rows = await this.sqlJob.runSql(statements, options);
     if (rows) return rows;
     return this.runSqlQzdfmdb2(statements, options);
   }
 
   /** How the database would run a statement (Visual Explain rows). Needs the persistent SQL job. */
-  async explainSQL(sql: string, options: { run?: boolean; signal?: AbortSignal } = {}) {
-    const result = await this.sqlJob.explain(sql, options);
+  async explainSQL(sql: string, options: { run?: boolean; signal?: AbortSignal; job?: string } = {}) {
+    const result = await this.sqlJobNamed(options.job).explain(sql, options);
     if (!result) throw new Error("Explaining a statement needs the persistent SQL job (Mapepire), which this connection does not use");
     return result;
   }
 
-  async querySQL(sql: string, options: { rowLimit: number; signal?: AbortSignal }): Promise<BoundedSqlResult> {
-    const result = await this.sqlJob.query(sql, options);
+  async querySQL(sql: string, options: { rowLimit: number; signal?: AbortSignal; job?: string }): Promise<BoundedSqlResult> {
+    const result = await this.sqlJobNamed(options.job).query(sql, options);
     if (result) return result;
+    if (options.job) throw new Error(`SQL job ${options.job} could not be opened`);
     const bounded = boundQzdfmdb2Sql(sql, options.rowLimit);
     const resolved = await this.resolveFallbackLibraryList();
     const statements = resolved?.command ? `@${resolved.command}\n${bounded}` : bounded;
