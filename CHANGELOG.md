@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.0
+
+- The same as 0.9.0. The version number was raised by a second release run; nothing in the tools changed.
+
 ## 0.9.0
 
 Fixes from a review of every tool against the documentation. Some defaults are stricter than before; they are listed first.
