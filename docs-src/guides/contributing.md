@@ -28,7 +28,7 @@ So a new tool shows up in the reference the moment it exists in the code, even b
 A GitHub Actions workflow (`.github/workflows/docs.yml`) builds the site and publishes it to GitHub Pages:
 
 - on every push to `main` that touches the code, the docs or the changelog,
-- on every version tag (`v1.2.3`),
+- so on every release too, because a release pushes its version commit to `main`,
 - and by hand from the Actions tab.
 
 Hosting on GitHub Pages is free for a public repository. Nothing else is needed.
