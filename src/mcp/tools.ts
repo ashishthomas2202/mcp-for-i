@@ -3506,7 +3506,8 @@ async function querySubsystemInfo(conn: any, subsystem?: string, includeInactive
     library: toNullableString(row.SUBSYSTEM_DESCRIPTION_LIBRARY),
     status: toNullableString(row.STATUS),
     activeJobs: toNullableNumber(row.CURRENT_ACTIVE_JOBS) ?? 0,
-    maximumActiveJobs: toNullableNumber(row.MAXIMUM_ACTIVE_JOBS),
+    // No limit comes back as null and stays null: 0 would read as "no jobs allowed".
+    maximumActiveJobs: row.MAXIMUM_ACTIVE_JOBS === null || row.MAXIMUM_ACTIVE_JOBS === undefined ? null : toNullableNumber(row.MAXIMUM_ACTIVE_JOBS),
     monitorJob: toNullableString(row.SUBSYSTEM_MONITOR_JOB),
     text: toNullableString(row.TEXT_DESCRIPTION)
   }));
